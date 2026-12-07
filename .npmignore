@@ -1,0 +1,9 @@
+.backup/
+node_modules/
+run.log
+*.log
+*.bak
+*.bak-*
+*.tmp
+.tmp-*
+lib/index.js.bak-v2-002331

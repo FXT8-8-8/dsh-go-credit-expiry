@@ -1,0 +1,9 @@
+node_modules/
+.backup/
+run.log
+*.log
+*.bak
+*.bak-*
+*.tmp
+.tmp-*
+self-contained.enabled
