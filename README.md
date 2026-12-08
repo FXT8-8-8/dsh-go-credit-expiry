@@ -46,6 +46,8 @@ dsh-go 手机 App 的原生插件：把 16 个「积分换模型」渠道聚合�
 
 另外 `collectChannelPack` 从「全局 4 个一批」改成 **每个 provider 一个 worker：组内串行、组间并行**。同域名 2.5 秒最小间隔仍由 `throttleHost` 保证，防风控节奏不变；实测一轮从 ~25 秒降到 ~10 秒。
 
+**0.6.26**：meoo 续签的两处修正 —— ①自愈改用**轻量续签**（只用 refresh_token 换 access_token），不再走适配器的 `resolveServiceAk`（它会 `pickProject` → **自动去 meoo.com 建项目**，且最多打 4 次上游）；②补上 keeper 同款的 **refresh_token 重放保护**：共用 `model-pool/.meoo-used.json`，12 小时指纹冷却，且**先落记录再发请求**（请求失败也不重试该 token），避免与 keeper 双消费同一份 token 触发上游「重放」吊销。
+
 **0.6.25 全部直连 + 三处修复**：
 
 1. meoo / lingxi 采集去掉网关缓存优先与兜底，改纯直连（保留逐笔到期日）。
