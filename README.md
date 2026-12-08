@@ -46,6 +46,23 @@ dsh-go 手机 App 的原生插件：把 16 个「积分换模型」渠道聚合�
 
 另外 `collectChannelPack` 从「全局 4 个一批」改成 **每个 provider 一个 worker：组内串行、组间并行**。同域名 2.5 秒最小间隔仍由 `throttleHost` 保证，防风控节奏不变；实测一轮从 ~25 秒降到 ~10 秒。
 
+**0.6.25 全部直连 + 三处修复**：
+
+1. meoo / lingxi 采集去掉网关缓存优先与兜底，改纯直连（保留逐笔到期日）。
+2. meoo / lingxi 签到走 `lib/local-gw.mjs` 适配器，不再调 `/model-pool/checkin`。
+3. `selfHealGateway` 改纯本地：续签用适配器 `refresh`、切号直接改 `activeAccount` 字段，
+   不再发 `/model-pool/account/reauth|select`（那两条会让网关也打一遍上游）。
+4. 网关加 `background` 开关，插件 apply 时传 `false`，关掉它的 5 分钟余额刷新、
+   定时签到、探活 —— 面板 15 渠道与网关平台只有 5 个交集，那 5 个都已自己采。
+5. **修** `request()` 把 `host-cooldown` 错误包成 `Error: ...`，导致冷却期仍打上游。
+6. **修** 签到全失败仍标记「今天已签」；改为至少一家成功才标记，全失败最多重试 3 轮。
+7. **修** 看门狗 `todayKey()` 与落盘 `fullDayKey()` 时区口径不一致。
+8. meoo / lingxi 补账号级限额。
+
+⚠️ **余额不走 `local-gw`**：`collectMeoo`/`collectLingxi` 保留自己的 raw request，
+因为要 `activeGrants[].grantDetails[]` / `bonus_credits[]` 的逐笔到期明细；
+适配器 `quota()` 只给汇总数字，用它会丢掉积分页的到期分行。
+
 **0.6.24**：自动签到只剩一个开关语义 —— 切换开关只落库、不触发签到。实现是给 `usage.autoCheckin` 加 `runNow` 参数：面板传 `runNow:false`，`setEnabled` 收到 false 就不 `runIfDue`；不传时行为与原来完全一致。每天 0 点的执行逻辑（看门狗、本地三家补跑、后端补跑）一行未改。
 
 **0.6.23**：修复开启自动签到顺带重签全部渠道的问题。
