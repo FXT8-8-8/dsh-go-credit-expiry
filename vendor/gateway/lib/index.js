@@ -619,9 +619,14 @@ export async function apply(ctx, config = {}) {
   }
 
   // 先注册，再异步刷新：装好立即可用，账号状态随后补上。
+  // dsh-go 本地补丁（2026-12-08）：后台定时采集可关闭。
+  // 渠道聚合已改为自己直连 meoo/lingxi/scnet，网关再定时拉一遍等于
+  // 同一批账号被两个调用方重复打上游 —— 风控风险翻倍。
+  // 关闭后不影响：推理、模型目录、登录、手动 RPC（按需触发仍可用）。
+  const background = config.background !== false
   setTimeout(() => {
     refreshAll()
-      .then(() => manager.checkInAll())
+      .then(() => (background ? manager.checkInAll() : undefined))
       .catch((error) => warn(`初始化刷新失败：${String(error)}`))
   }, 0).unref?.()
 
@@ -637,18 +642,26 @@ export async function apply(ctx, config = {}) {
         warn,
       })
 
-  const timer = setInterval(() => {
-    manager.checkInAll().catch((error) => warn(`签到调度失败：${String(error)}`))
-  }, CHECK_IN_INTERVAL_MS)
-  timer.unref?.()
+  // dsh-go 本地补丁：background:false 时不排定时签到。
+  // 渠道池面板的 15 个渠道与网关平台只有 5 个交集（codearts/lingxi/meoo/
+  // raccoon/scnet），这 5 个渠道聚合都已自己直连采集，网关再签一遍就是重复打上游。
+  const timer = background
+    ? setInterval(() => {
+      manager.checkInAll().catch((error) => warn(`签到调度失败：${String(error)}`))
+    }, CHECK_IN_INTERVAL_MS)
+    : null
+  timer?.unref?.()
 
-  // 积分自动刷新：每 5 分钟把每个账号的余额拉一遍
-  const quotaTimer = setInterval(() => {
-    for (const platform of manager.platforms) {
-      platform.refreshAllQuotas().catch(() => {})
-    }
-  }, QUOTA_REFRESH_INTERVAL_MS)
-  quotaTimer.unref?.()
+  // 积分自动刷新：每 5 分钟把每个账号的余额拉一遍。
+  // dsh-go 本地补丁：background:false 时不排（渠道聚合自己采，避免双打上游）。
+  const quotaTimer = background
+    ? setInterval(() => {
+      for (const platform of manager.platforms) {
+        platform.refreshAllQuotas().catch(() => {})
+      }
+    }, QUOTA_REFRESH_INTERVAL_MS)
+    : null
+  quotaTimer?.unref?.()
 
   // 探活：每 5 分钟对当前账号做一次真网络检查，掉登录就自愈（续期 / 重读盘）。
   // 这是为了补 CodeArts/SCNet 的漏洞——只看本地 expiration 不会发现上游单方面
@@ -664,10 +677,11 @@ export async function apply(ctx, config = {}) {
       }
     }
   }
-  const probeTimer = setInterval(() => { void probeAll() }, PROBE_INTERVAL_MS)
-  probeTimer.unref?.()
+  // dsh-go 本地补丁：background:false 时不排探活（探活每 5 分钟真打上游）
+  const probeTimer = background ? setInterval(() => { void probeAll() }, PROBE_INTERVAL_MS) : null
+  probeTimer?.unref?.()
   // 启动后先探一次（延迟到首轮 refreshAll 之后，避免并发打上游）
-  setTimeout(() => { void probeAll() }, 10_000).unref?.()
+  if (background) setTimeout(() => { void probeAll() }, 10_000).unref?.()
 
   /** 添加候选弹窗要用：每个平台的账号 + 已启用模型。 */
   const autoCatalog = () => [

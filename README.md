@@ -60,10 +60,18 @@ dsh-go 手机 App 的原生插件：把 16 个「积分换模型」渠道聚合�
 
 `vendor/channel-pack-pack.js` 里有两处 dsh-go 本地修改，注释均带「dsh-go 本地补丁」：
 
+**channel-pack-pack.js**
+
 1. `setEnabled(enabled, opts)`：新增 `opts.runNow`，`runNow:false` 时只落库、不 `runIfDue`。
 2. `usage.autoCheckin` RPC 分支：把 `req.runNow !== false` 透传给 `setEnabled`。
 
 不传 `runNow` 的调用（看门狗跨天补跑）行为与原版完全一致。
+
+**gateway/lib/index.js**
+
+3. `config.background === false` 时不排三个定时器：5 分钟余额刷新、定时签到、探活。
+   插件 apply 时传 `{ background: false }`（见 `lib/self-contained.mjs`）。
+4. 初始化那段 `manager.checkInAll()` 也受 `background` 控制。
 
 重跑 bun 生成脚本后这两处会被覆盖，需要手动补回。
 
