@@ -7,3 +7,4 @@ run.log
 *.tmp
 .tmp-*
 self-contained.enabled
+*.tgz
