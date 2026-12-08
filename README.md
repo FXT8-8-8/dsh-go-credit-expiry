@@ -46,6 +46,8 @@ dsh-go 手机 App 的原生插件：把 16 个「积分换模型」渠道聚合�
 
 另外 `collectChannelPack` 从「全局 4 个一批」改成 **每个 provider 一个 worker：组内串行、组间并行**。同域名 2.5 秒最小间隔仍由 `throttleHost` 保证，防风控节奏不变；实测一轮从 ~25 秒降到 ~10 秒。
 
+**0.6.27 数据自持**：不再读写别人产生的文件。①mkbz 账号登记表从 `~/.dsh/jet-hub/state.json`（Jet Hub 的目录）迁到插件自己的 `~/.dsh/channel-hub/mkbz-state.json`，老用户自动迁移（只搬 monkeycode/baizhi，别人的账号留在原处）；②渠道池目录固定 `~/.dsh/channel-pack`（原先会跟着后端切到 jet-hub）；③模型目录缓存与已失效模型记录从 `jet-hub/cache/` 挪到 `channel-hub/cache/`。**修**模型开关在登记表文件缺失时静默失效（全新安装点不动）。
+
 **0.6.26**：meoo 续签的两处修正 —— ①自愈改用**轻量续签**（只用 refresh_token 换 access_token），不再走适配器的 `resolveServiceAk`（它会 `pickProject` → **自动去 meoo.com 建项目**，且最多打 4 次上游）；②补上 keeper 同款的 **refresh_token 重放保护**：共用 `model-pool/.meoo-used.json`，12 小时指纹冷却，且**先落记录再发请求**（请求失败也不重试该 token），避免与 keeper 双消费同一份 token 触发上游「重放」吊销。
 
 **0.6.25 全部直连 + 三处修复**：
