@@ -61380,7 +61380,9 @@ function createAutoCheckin(deps) {
     async setEnabled(enabled) {
       doc = { ...doc, enabled };
       await deps.store.save(doc);
-      if (enabled) void runIfDue();
+      // dsh-go 本地补丁（2026-12-08）：开启开关只落库，不再顺手跑一轮签到。
+      // 原逻辑 `if (enabled) void runIfDue()` 会让「打开自动签到」立刻签到；
+      // 实际签到交给 start() 的延迟调度与跨天看门狗。重新生成 bundle 后要补回这一行。
       return state();
     },
     start() {
