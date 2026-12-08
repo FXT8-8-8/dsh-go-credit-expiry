@@ -21,7 +21,7 @@ dsh-go 手机 App 的原生插件：把 16 个「积分换模型」渠道聚合�
 - **防风控**：同域名串行 + 2.5s 最小间隔 + 随机抖动；403/429 冷却 10 分钟，冷却**落盘**（`channel-hub/host-cooldown.json`），引擎重启后仍遵守
 - **账号级限额**：每账号 5 分钟最多 30 次、每天 600 次（首次出现 24 小时内 300 次），只拦后台定时采集；手动刷新、签到、登录回填、删号后重采带 `force`，计数但不拦截，所以点刷新永远拿最新数据。计数落盘 `channel-hub/account-limits.json`，多进程按 mtime 合并
 - **MonkeyCode 与百智云本地直连**：这两家的余额、每日签到、模型开关、低分切换、
-  删除账号全部由插件自己打上游（`lib/local-mkbz.mjs` + `vendor/mk-bz/`），
+  删除账号全部由插件自己打上游（`lib/local-mkbz.mjs` + `lib/mkbz/`），
   不再调用 Jet Hub 的 `/api/jet-hub` RPC。账号登记表仍读
   `~/.dsh/jet-hub/state.json` 那份**静态文件**（建号时写入的 accountId ↔ 凭据键
   对应关系），那个插件停不停用都不影响这两家签到。
@@ -73,9 +73,9 @@ dsh-go 手机 App 的原生插件：把 16 个「积分换模型」渠道聚合�
 
 **0.6.20 修复全量循环**：状态条每次重绘重挂载时都会无条件 `scheduleRefresh()`（无参=全量），叠加 meoo 失败后的重试链，实测形成 11~18 秒一次的全量重采（2026-12-08 run.log）。现在重挂载只在快照超过 3 分钟才采，meoo 重试改成只采 meoo 一家、最多 2 次，死号不再反复撞 oauth。
 
-## vendor 本地补丁（重新生成 bundle 后必须补回）
+## 本地补丁（重新生成 bundle 后必须补回）
 
-`vendor/channel-pack-pack.js` 里有两处 dsh-go 本地修改，注释均带「dsh-go 本地补丁」：
+`lib/channel-pack/index.js` 里有两处 dsh-go 本地修改，注释均带「dsh-go 本地补丁」：
 
 **channel-pack-pack.js**
 
@@ -84,7 +84,7 @@ dsh-go 手机 App 的原生插件：把 16 个「积分换模型」渠道聚合�
 
 不传 `runNow` 的调用（看门狗跨天补跑）行为与原版完全一致。
 
-**gateway/lib/index.js**
+**lib/gateway/lib/index.js**
 
 3. `config.background === false` 时不排三个定时器：5 分钟余额刷新、定时签到、探活。
    插件 apply 时传 `{ background: false }`（见 `lib/self-contained.mjs`）。
@@ -94,8 +94,17 @@ dsh-go 手机 App 的原生插件：把 16 个「积分换模型」渠道聚合�
 
 ## 自包含模式
 
-内建 `vendor/` 里有 channel-pack、model-gateway（魔桥）、qwenwork 三个固化副本。
-默认自动探测：`dsh-free-model` / `dsh-connect-model-gateway` / `dsh-qwenwork-connect` 任一不在位，插件自动 apply 内建副本补位；三个都在则不接管。
+原 `vendor/` 里的三份代码已全部搬进 `lib/`，成为插件自己的模块，不再叫副本：
+
+| 位置 | 内容 | 来源 |
+|---|---|---|
+| `lib/channel-pack/` | 渠道池（含 `qoder-auth-wasm.wasm`，与 index.js 同目录） | 原 dsh-free-model |
+| `lib/gateway/` | 模型网关（adapters + core + manager） | 原 dsh-connect-model-gateway |
+| `lib/qwenwork/` | 千问办公 | 原 dsh-qwenwork-connect |
+| `lib/mkbz/` | MonkeyCode / 百智云（余额签到已逐字切出，含 llm-bundle） | 原 dsh-providers-hub |
+
+搬迁是 `git mv` 整目录（零内容改动），只改了引用路径。默认自动探测：三个原版插件
+任一不在位，apply `lib/` 下对应模块补位；都在位则不接管（避免路由重复注册）。
 
 手动开关：
 

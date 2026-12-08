@@ -7,3 +7,6 @@ run.log
 *.tmp
 .tmp-*
 lib/index.js.bak-v2-002331
+# 强制接管开关：本机用它跳过检测，发布包不能带
+# （带上会让别人装上就强制 apply 三个模块，与已装的原版插件抢同一批路由）
+self-contained.enabled

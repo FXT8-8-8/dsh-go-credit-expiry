@@ -14,9 +14,9 @@ FLAG="$PLUG/self-contained.enabled"
 
 case "$1" in
   on)
-    if [ ! -f "$PLUG/vendor/channel-pack-pack.js" ] || \
-       [ ! -f "$PLUG/vendor/gateway/lib/index.js" ] || \
-       [ ! -f "$PLUG/vendor/qwenwork/host.js" ]; then
+    if [ ! -f "$PLUG/lib/channel-pack/index.js" ] || \
+       [ ! -f "$PLUG/lib/gateway/lib/index.js" ] || \
+       [ ! -f "$PLUG/lib/qwenwork/host.js" ]; then
       echo "内建副本不完整，无法开启"
       exit 1
     fi
