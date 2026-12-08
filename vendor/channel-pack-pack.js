@@ -61377,12 +61377,14 @@ function createAutoCheckin(deps) {
   }
   return {
     state,
-    async setEnabled(enabled) {
+    async setEnabled(enabled, opts) {
       doc = { ...doc, enabled };
       await deps.store.save(doc);
-      // dsh-go 本地补丁（2026-12-08）：开启开关只落库，不再顺手跑一轮签到。
-      // 原逻辑 `if (enabled) void runIfDue()` 会让「打开自动签到」立刻签到；
-      // 实际签到交给 start() 的延迟调度与跨天看门狗。重新生成 bundle 后要补回这一行。
+      // dsh-go 本地补丁（2026-12-08）：加 opts.runNow。
+      // 面板切换开关时传 runNow:false —— 只切换「每天 0 点自动签到」的启用状态，
+      // 打开瞬间不签；看门狗跨天补跑不传它，行为与原来一致（立即 runIfDue）。
+      // ⚠️ 重新生成 bundle 后要补回这一处。
+      if (enabled && opts?.runNow !== false) void runIfDue();
       return state();
     },
     start() {
@@ -64406,7 +64408,7 @@ function registerChannelPackEndpoints(ctx, pool, codearts, buddy, workbuddy, lob
             }
           };
         }
-        const value = { autoCheckin: await autoCheckin.setEnabled(req.enabled) };
+        const value = { autoCheckin: await autoCheckin.setEnabled(req.enabled, { runNow: req.runNow !== false }) };
         return { ok: true, value };
       }
       default:
