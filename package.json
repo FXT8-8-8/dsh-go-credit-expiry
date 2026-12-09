@@ -1,6 +1,6 @@
 {
   "name": "local-credit-expiry",
-  "version": "0.6.30",
+  "version": "0.6.31",
   "private": false,
   "type": "module",
   "main": "lib/index.js",
