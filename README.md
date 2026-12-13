@@ -32,6 +32,53 @@ dsh-go 手机 App 的原生插件：把 16 个「积分换模型」渠道聚合�
   ⚠️ MonkeyCode 网关要求请求**必须带 system**（签名取 system 文本），无 system 会 403 ——
   DSH 真实调用恒带 system，故不受影响；手工 curl 测试时记得加。
 - **登录回填**：浏览器授权后自动检测、回填、续签 token、延迟采余额
+- **容器会话同步（0.6.48）**：MonkeyCode / 百智云 / 灵犀 三家 cookie 型渠道，文件里的会话失效时自动从微信 / 分身 / Via 等容器取最新的顶上（详见下一节）
+- **Loomy 有效期 365 天（0.6.48）**：`expire` 由客户端声明，官方值 14 天；改成 365 天后实测服务端照收，一次扫码管一年
+- **MiniMax 余额修复（0.6.48）**：`page_size` 写死 1000 会被上游拒（>100 一律 400 `internal error`），改为 100 后三个号恢复
+
+## 容器会话同步（0.6.48）——cookie 型渠道的「续签」
+
+有三家渠道只认**网页会话 cookie**，没有 refresh_token，上游也不给换票接口：
+
+| 渠道 | 会话 cookie | 有没有 refresh 接口 |
+|---|---|---|
+| WPS 灵犀 | `wps_sid` | ❌ 无（`/api/v3/login/refresh` 各方法均 405） |
+| MonkeyCode | `monkeycode_ai_session` | ❌ 无 |
+| 百智云 | `baizhi_session` + `sl-session` | ❌ 无 |
+
+到期只能重新登录——但用户在**别的容器**里往往还登录着同一个站点：微信内置浏览器、微信分身、Via / Chrome 等，各自有独立 cookie 库且会被该容器自动续期。所以插件做的是**从容器把最新会话取回来**，等效于自动续签。
+
+### 怎么用
+
+1. 面板里展开渠道 → 点「添加账号」
+2. 选「用微信打开」（转发给文件传输助手，点链接登录）或「用浏览器打开」
+3. 在那个容器里完成登录
+4. 插件下一轮采集自动接管：文件里的会话失效时按容器取新的顶上；灵犀还会把**池里没有的新 uid 自动建号**
+
+灵犀的登录入口用 `https://lingxi.wps.cn/` 而不是 `account.wps.cn`（后者是账号中心，实测在微信内置浏览器里 502，且登录态未必落到 `.wps.cn` 域下，而灵犀 adapter 要的正是那个域）。
+
+### 覆盖的容器
+
+候选清单在 `lib/live-cookies.mjs` 的 `DEFAULT_COOKIE_SOURCES`，用 shell glob 展开，自动覆盖多用户分身：
+
+- 微信：`/data/user/*/com.tencent.mm/app_xweb_data/*/Cookies`、`app_webview*/Default/Cookies`
+- 浏览器：Via、Chrome、Brave、Edge、夸克、UC
+- QQ：`/data/user/*/com.tencent.mobileqq/app_webview*/Default/Cookies`
+
+新增容器只需往清单里加一条（带 `*` 的不要加引号，精确路径要加）。
+
+### 三个已踩过的坑（改这块前必读）
+
+1. **脚本必须走 stdin**。`printf '%s\n' "<脚本>"` 不展开 `\n`，多行脚本被粘成一行，root 桥执行报 `illegal file descriptor name`，cp 从未执行。用 `spawnSync(..., { input: script })`。
+2. **staging 必须落 `/sdcard`**。root 桥在 Android 侧，proot 的 `/tmp` 与 Android 的 `/tmp` 是两个不同目录；`/data/local/tmp` proot 又读不到。只有 `/sdcard` 两边共享，读完立即删。
+3. **路径必须加引号**。微信分身 profile 目录形如 `Profile 1`（含空格），`cp ${src}` 会被拆词、静默失败。
+
+### 分组键必须是「容器」不是 host
+
+`pickLiveCookies()` 按**容器（source）**分组，两个反例：
+
+- 同名 cookie 分布在多个容器：Via 与微信分身都登录着 WPS，`wps_sid` 的 host 都是 `.wps.cn`，按 host 分组会把两个号合并成一个
+- 一组会话跨 host：百智云的 `baizhi_session` 在 `.baizhi.cloud`、`sl-session` 在 `baizhi.cloud`，按 host 分组永远凑不齐
 
 ## 采集分层（0.6.2）
 
