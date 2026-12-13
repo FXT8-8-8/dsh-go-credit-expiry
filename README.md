@@ -179,6 +179,39 @@ sh toggle.sh status  # 查看当前模式
 
 改完必须重启引擎。
 
+## 统一逻辑入口（0.6.50 起，方案B）
+
+**所有渠道的判据/冷却/名单/采集/签到只从 `lib/credit-core.mjs` 读**，不再各写一套：
+
+```js
+import * as CORE from './credit-core.mjs'
+const { POLICY, PATHS, TIME, ERR, CH, COOL, BAL, COL, CHECK } = CORE
+const { RPC_TIMEOUT_MS, CHANNELS } = CORE        // 扁平具名也可以
+```
+
+| 模块 | 唯一职责 | 改这里就全渠道生效 |
+|---|---|---|
+| `credit-policy.mjs` | 能不能用 / 先烧谁（门槛 `MIN_USABLE_CREDIT=10`） | 门槛 |
+| `core/channels.mjs` | 渠道注册表（23 家），派生 7 份名单 | 增删渠道 |
+| `core/cooling.mjs` | 唯一冷却表，合并旧 4 套状态文件 | 冷却时长 |
+| `core/errors.mjs` | 唯一错误分类（401/403/429/quota/…） | 换号/续签判据 |
+| `core/balance.mjs` | 余额抓取注册表（一渠道一 fetcher） | 加余额接口 |
+| `core/collector.mjs` | 采集骨架（限额→抓取→拆笔→并发） | 采集流程 |
+| `core/checkin.mjs` | 签到骨架（归类→计数→记账→文案） | 签到流程 |
+| `core/constants.mjs` | 全部超时/间隔/节流 | 调时间 |
+| `core/paths.mjs` | 全部落盘路径 | 改路径 |
+| `core/time.mjs` | 全部 UTC+8 日期计算 | 改时区口径 |
+
+**硬约束**（下次改代码请守）：
+
+1. `index.js` 与 `channel-pack/index.js` **不允许**再 `import` 任何 `core/*.mjs`，只走 `credit-core.mjs`。
+2. 判「有没有分」只许调 `creditUsable()` / `accountUsable()`，**禁止再写 `> 0`**。
+3. 判「错误是什么」只许调 `ERR.classify()`，**禁止再写 `/401|403/` 这类正则**。
+4. 冷却只走 `COOL.*`，新增状态文件要先想清楚为什么不能用现有命名空间。
+5. `core/` 内部互相引用走**相对路径**（`credit-core` 是它们的上层，反向 import 会成环）。
+6. `lib/channel-pack/`、`lib/gateway/`、`lib/qwenwork/`、`lib/mkbz/llm-bundle.mjs` 是 12-08
+   `3dfd92b`「方向A：vendor 全部搬进 lib」的正式代码，**不是副本**；改动它们要同步考虑上游。
+
 ## 安装
 
 ```sh
