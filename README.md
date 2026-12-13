@@ -17,6 +17,11 @@ dsh-go 手机 App 的原生插件：把 16 个「积分换模型」渠道聚合�
 - **全部领取**：面板一键跑完所有「已接入 + 支持签到」的渠道，汇总 +N 分 / 已领 / 失败；连续天数与最近 3 天结果进面板
 - **自动续签**：401/403/超时自动调 `account.refresh`，10 分钟节流
 - **低分切换**：首位账号 0 分时自动把有分账号排到前面
+- **切号（0.6.49 修）**：魔桥三家（meoo / 灵犀 / SCNet）此前**切不动也切了不生效**——
+  判据读的是采集数组首项而不是 `activeAccount`、触发条件要求「当前号合计 0 分」、
+  且直接改文件被网关内存态整份覆盖。现在按池序取当前号、按「谁先作废谁先用」
+  排序、切号走 `/model-pool/account/select`（同时改内存 + 落盘 + rebuild），
+  仅真需要切时调一次，5 分钟节流不变。
 - **防空壳**：credentialRef 指向不存在凭证的残留壳自动回收（三重保护：凭证读不到不动手、判壳比例过高不动手、连续 3 轮确认才删，登录进行中/15 分钟宽限期内不碰）
 - **防风控**：同域名串行 + 2.5s 最小间隔 + 随机抖动；403/429 冷却 10 分钟，冷却**落盘**（`channel-hub/host-cooldown.json`），引擎重启后仍遵守
 - **账号级限额**：每账号 5 分钟最多 30 次、每天 600 次（首次出现 24 小时内 300 次），只拦后台定时采集；手动刷新、签到、登录回填、删号后重采带 `force`，计数但不拦截，所以点刷新永远拿最新数据。计数落盘 `channel-hub/account-limits.json`，多进程按 mtime 合并
@@ -170,8 +175,15 @@ sh toggle.sh status  # 查看当前模式
 ## 安装
 
 ```sh
-dsh plugin --profile web add dsh-go-channel-hub
+# 从本地目录装（推荐：改动即生效）
+dsh plugin --profile web add ~/.dsh/dsh-go/plugins/local-credit-expiry
+
+# 或从 npm 装（包名就是 local-credit-expiry，作者 FXT8-8-8）
+dsh plugin --profile web add local-credit-expiry
 ```
+
+> ⚠️ npm 上另有一个**不相干**的 `dsh-go-channel-hub`（别人的包），别照名字猜着装。
+> 本插件的真实包名是 `local-credit-expiry`（面板标题仍显示「渠道聚合」）。
 
 安装后 `postinstall` 会自动把引擎私有依赖（`@deepseek-ai/*`、`@earendil-works/pi-ai`、`zod`）软链进来；找不到引擎目录时静默跳过，运行期自动降级。
 

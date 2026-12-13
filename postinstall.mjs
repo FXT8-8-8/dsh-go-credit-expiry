@@ -50,7 +50,17 @@ function findEngineModules() {
 
 const engine = findEngineModules()
 if (!engine) {
-  console.log('[channel-hub] 未找到引擎 node_modules：跳过软链（运行期自动降级）')
+  // ⚠️ 这里必须**显式**报出来，不能只 console.log 就静默退出：
+  // 0.6.48 之前 lib/mkbz/pow.mjs 里残留两条未使用的 `@deepseek-ai/dsh-credentials`
+  // import（bundle 打包带进来的死代码），软链没跑成时 `import lib/index.js` 直接
+  // `Cannot find package` —— 表现是插件装上了但面板/状态条完全不出现，且没有任何
+  // 日志线索（apply 根本没执行到）。死 import 已删，核心链路不再依赖软链；
+  // 但仍要让装的人知道推理侧会降级。
+  console.warn('[channel-hub] 未找到引擎 node_modules：跳过依赖软链。')
+  console.warn('  影响：MonkeyCode / 百智云 的**模型推理**适配器不会注册（选择模型里看不到这两家）。')
+  console.warn('  面板、余额采集、签到、切号不受影响。')
+  console.warn('  修复：设 DSH_ENGINE_MODULES=<引擎 node_modules 绝对路径> 后重装，')
+  console.warn('        或确认引擎装在 /opt/dsh/node_modules（默认探测位置）。')
   process.exit(0)
 }
 const target = join(PLUGIN_DIR, 'node_modules')
@@ -67,4 +77,11 @@ for (const name of NEED) {
     linked += 1
   } catch { /* 已存在或权限不足 */ }
 }
-console.log(`[channel-hub] 引擎依赖软链完成：${linked} 项（来自 ${engine}）`)
+console.log(`[channel-hub] 引擎依赖软链完成：${linked}/${NEED.length} 项（来自 ${engine}）`)
+const missing = NEED.filter((n) => !existsSync(join(engine, ...n.split('/'))))
+if (missing.length > 0) {
+  console.warn(`[channel-hub] 引擎里缺这些包（推理适配器可能不注册）：${missing.join(', ')}`)
+}
+if (linked === 0) {
+  console.warn('[channel-hub] 注意：一个都没链上，通常是 node_modules 已存在旧链接；可删除插件 node_modules 后重装。')
+}
