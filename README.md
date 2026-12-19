@@ -67,7 +67,7 @@ dsh-go 手机 App 的原生插件：把 16 个「积分换模型」渠道聚合�
 3. 在那个容器里完成登录
 4. 插件下一轮采集自动接管：文件里的会话失效时按容器取新的顶上；灵犀还会把**池里没有的新 uid 自动建号**
 
-灵犀的登录入口用 `https://lingxi.wps.cn/` 而不是 `account.wps.cn`（后者是账号中心，实测在微信内置浏览器里 502，且登录态未必落到 `.wps.cn` 域下，而灵犀 adapter 要的正是那个域）。
+灵犀的登录入口用 WPS 统一登录页 `https://account.wps.cn/?protocolnames=lingxi_privacy%2Clingxi_agreements&cb=…`（cb 两层编码回到 `lingxi.wps.cn`）。不要直接用 `https://lingxi.wps.cn/`：未登录时它只返回空壳 SPA、页面没有登录入口（入口 JS 的跳转逻辑专门排除了这个 host）。统一登录页手机浏览器 UA 302 到 `/v1/mobilelogin`、微信 UA 302 到 `/weixinlogin`，登录后 `wps_sid` 仍落在 `.wps.cn` 域。
 
 ### 覆盖的容器
 
