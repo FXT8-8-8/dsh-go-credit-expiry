@@ -1,8 +1,24 @@
 # 本机本地补丁（未提交）
 
+## 2026-12-20（最终版）：CodeArts 并发闸门——只保留串行，其余全部还原
+
+**用户口径**：CodeArts 撞并发（上游全局 ≈3 槽、跨账号共享）的根因是
+12-18 直连后不再由网关串行排队。只保留一个改动——**全局闸门上限 1**，
+其余今天的所有实验性改动全部还原。
+
+**改动**：`lib/channel-pack/index.js`
+
+1. 新增 `createCodeArtsSlotGate()` + `codeartsSlotGate`（模块级，上限 1）
+2. `stream()` 入口 `acquire()` 排队、`finally` 释放
+3. **其余全部还原**：shim.js 的 `noteUpstreamCap` 回到 `Math.min`、
+   撞槽仍走原 `rotateOnSessionLimit` 换号逻辑、无退避重试、无账号级冷却
+
+验证：闸门限 1 ⇒ CodeArts 永不并发 ⇒ 永不撞槽（12-18 前网关串行的等效行为）。
+
 ## 2026-12-18（晚）：恢复 credit-expiry 自己的切号，两个插件解耦
 
 **改动**：`lib/index.js` · `autoSwitchLowBalance()` 开头的闸门
+
 
 ```js
 // 已删除（不再需要）
