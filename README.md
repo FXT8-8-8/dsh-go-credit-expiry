@@ -1,10 +1,10 @@
 # 渠道聚合 Channel Hub
 
-dsh-go 手机 App 的原生插件：把 16 个「积分换模型」渠道聚合成一个面板——积分余额、登录态、模型开关、自动签到、自动续签、低分自动切换。
+dsh-go 手机 App 的原生插件：把 12 个「积分换模型」渠道聚合成一个面板——积分余额、登录态、模型开关、自动签到、自动续签、低分自动切换。
 
 ## 功能
 
-- **渠道列表**：千问办公（国内/国际）、秒悟 Meoo、WPS 灵犀、SCNet、CodeArts、CodeBuddy、TRAE、Qoder、Loomy、Raccoon、LobsterAI、MiniMax Code、MonkeyCode（国内/国际）、百智云
+- **渠道列表**：千问办公（国内/国际）、WPS 灵犀、CodeArts、CodeBuddy、TRAE、Loomy、Raccoon、MiniMax Code、MonkeyCode（国内/国际）、百智云
 - **两个口径分开**：
   - 渠道页：账号/渠道的**总余额**（0 分不显示）
   - 积分页：只列 **30 天内明确到期**的额度，一行一个到期日，日期与金额严格对应
@@ -24,7 +24,7 @@ dsh-go 手机 App 的原生插件：把 16 个「积分换模型」渠道聚合�
   现场依据：2026-12-13 百智云 `baizhi-d93e3ed6` 只剩 0.85 分，旧判据 `> 0` 把它当「有分」永远占首位，
   每次请求必撞 400「余额不足」，而 `baizhi-91e1f031` 的 100 分每日积分整晚没动、次日 0 点作废——
   用户看到的就是「30 天积分表永远是 100 和 1」。
-- **切号（0.6.49 修）**：魔桥三家（meoo / 灵犀 / SCNet）此前**切不动也切了不生效**——
+- **切号（0.6.49 修）**：魔桥渠道（灵犀）此前**切不动也切了不生效**——
   判据读的是采集数组首项而不是 `activeAccount`、触发条件要求「当前号合计 0 分」、
   且直接改文件被网关内存态整份覆盖。现在按池序取当前号、按「谁先作废谁先用」
   排序、切号走 `/model-pool/account/select`（同时改内存 + 落盘 + rebuild），
@@ -107,12 +107,12 @@ dsh-go 手机 App 的原生插件：把 16 个「积分换模型」渠道聚合�
 
 **0.6.27 数据自持**：不再读写别人产生的文件。①mkbz 账号登记表从 `~/.dsh/jet-hub/state.json`（Jet Hub 的目录）迁到插件自己的 `~/.dsh/channel-hub/mkbz-state.json`，老用户自动迁移（只搬 monkeycode/baizhi，别人的账号留在原处）；②渠道池目录固定 `~/.dsh/channel-pack`（原先会跟着后端切到 jet-hub）；③模型目录缓存与已失效模型记录从 `jet-hub/cache/` 挪到 `channel-hub/cache/`。**修**模型开关在登记表文件缺失时静默失效（全新安装点不动）。
 
-**0.6.26**：meoo 续签的两处修正 —— ①自愈改用**轻量续签**（只用 refresh_token 换 access_token），不再走适配器的 `resolveServiceAk`（它会 `pickProject` → **自动去 meoo.com 建项目**，且最多打 4 次上游）；②补上 keeper 同款的 **refresh_token 重放保护**：共用 `model-pool/.meoo-used.json`，12 小时指纹冷却，且**先落记录再发请求**（请求失败也不重试该 token），避免与 keeper 双消费同一份 token 触发上游「重放」吊销。
+**0.6.26**：魔桥续签的两处修正 —— ①自愈改用**轻量续签**（只用 refresh_token 换 access_token），不再走适配器的 `resolveServiceAk`（它会 `pickProject` → 自动建项目，且最多打 4 次上游）；②补上 keeper 同款的 **refresh_token 重放保护**：12 小时指纹冷却，且**先落记录再发请求**（请求失败也不重试该 token），避免与 keeper 双消费同一份 token 触发上游「重放」吊销。
 
 **0.6.25 全部直连 + 三处修复**：
 
-1. meoo / lingxi 采集去掉网关缓存优先与兜底，改纯直连（保留逐笔到期日）。
-2. meoo / lingxi 签到走 `lib/local-gw.mjs` 适配器，不再调 `/model-pool/checkin`。
+1. 魔桥渠道采集去掉网关缓存优先与兜底，改纯直连（保留逐笔到期日）。
+2. 魔桥渠道签到走 `lib/local-gw.mjs` 适配器，不再调 `/model-pool/checkin`。
 3. `selfHealGateway` 改纯本地：续签用适配器 `refresh`、切号直接改 `activeAccount` 字段，
    不再发 `/model-pool/account/reauth|select`（那两条会让网关也打一遍上游）。
 4. 网关加 `background` 开关，插件 apply 时传 `false`，关掉它的 5 分钟余额刷新、
@@ -120,9 +120,9 @@ dsh-go 手机 App 的原生插件：把 16 个「积分换模型」渠道聚合�
 5. **修** `request()` 把 `host-cooldown` 错误包成 `Error: ...`，导致冷却期仍打上游。
 6. **修** 签到全失败仍标记「今天已签」；改为至少一家成功才标记，全失败最多重试 3 轮。
 7. **修** 看门狗 `todayKey()` 与落盘 `fullDayKey()` 时区口径不一致。
-8. meoo / lingxi 补账号级限额。
+8. 魔桥渠道补账号级限额。
 
-⚠️ **余额不走 `local-gw`**：`collectMeoo`/`collectLingxi` 保留自己的 raw request，
+⚠️ **余额不走 `local-gw`**：直连采集保留自己的 raw request，
 因为要 `activeGrants[].grantDetails[]` / `bonus_credits[]` 的逐笔到期明细；
 适配器 `quota()` 只给汇总数字，用它会丢掉积分页的到期分行。
 
@@ -132,9 +132,9 @@ dsh-go 手机 App 的原生插件：把 16 个「积分换模型」渠道聚合�
 
 **0.6.22**：网络失败日志带出底层原因（超时 / CERT_HAS_EXPIRED 等），不再一律写「需 VPN 走海外出口」。
 
-**0.6.21 收尾**：meoo 重试加 5 分钟冷却（面板重绘会反复进 data handler，不设冷却会每 9 秒重起一条链），两处调用统一为最多 2 次。
+**0.6.21 收尾**：魔桥重试加 5 分钟冷却（面板重绘会反复进 data handler，不设冷却会每 9 秒重起一条链），两处调用统一为最多 2 次。
 
-**0.6.20 修复全量循环**：状态条每次重绘重挂载时都会无条件 `scheduleRefresh()`（无参=全量），叠加 meoo 失败后的重试链，实测形成 11~18 秒一次的全量重采（2026-12-08 run.log）。现在重挂载只在快照超过 3 分钟才采，meoo 重试改成只采 meoo 一家、最多 2 次，死号不再反复撞 oauth。
+**0.6.20 修复全量循环**：状态条每次重绘重挂载时都会无条件 `scheduleRefresh()`（无参=全量），叠加渠道失败后的重试链，实测形成 11~18 秒一次的全量重采（2026-12-08 run.log）。现在重挂载只在快照超过 3 分钟才采，单渠道重试最多 2 次，死号不再反复撞 oauth。
 
 ## 本地补丁（重新生成 bundle 后必须补回）
 
@@ -161,7 +161,7 @@ dsh-go 手机 App 的原生插件：把 16 个「积分换模型」渠道聚合�
 
 | 位置 | 内容 | 来源 |
 |---|---|---|
-| `lib/channel-pack/` | 渠道池（含 `qoder-auth-wasm.wasm`，与 index.js 同目录） | 原 dsh-free-model |
+| `lib/channel-pack/` | 渠道池（含认证 wasm，与 index.js 同目录） | 原 dsh-free-model |
 | `lib/gateway/` | 模型网关（adapters + core + manager） | 原 dsh-connect-model-gateway |
 | `lib/qwenwork/` | 千问办公 | 原 dsh-qwenwork-connect |
 | `lib/mkbz/` | MonkeyCode / 百智云（余额签到已逐字切出，含 llm-bundle） | 原 dsh-providers-hub |
@@ -231,8 +231,7 @@ dsh plugin --profile web add local-credit-expiry
 
 - 账号池：`~/.dsh/channel-pack/state.json`
 - 签到状态：`~/.dsh/channel-pack/auto-checkin.json`
-- 魔桥账号：`~/.dsh/model-pool/{meoo,lingxi,scnet}.json`
-- meoo 到期明细缓存：`~/.dsh/channel-hub/meoo-grants.json`
+- 魔桥账号：`~/.dsh/model-pool/lingxi.json`
 - 「全部领取」历史：`~/.dsh/channel-hub/checkin-history.json`（最多 60 条，只写插件自己的文件）
 - 凭据：`~/.dsh/.credentials.yaml`（键名 `*_ACCOUNT_*`）
 - 运行日志：插件目录 `run.log`（滚动 64KB，每行带进程 PID）
