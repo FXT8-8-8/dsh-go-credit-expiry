@@ -8,3 +8,6 @@ run.log
 .tmp-*
 self-contained.enabled
 *.tgz
+
+# 一次性运维脚本：含本机凭据路径，不上传
+refresh-monkeycode.mjs
