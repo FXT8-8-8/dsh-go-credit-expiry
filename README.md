@@ -69,6 +69,31 @@ dsh-go 手机 App 的原生插件：把 12 个「积分换模型」渠道聚合�
 
 灵犀的登录入口用 WPS 统一登录页 `https://account.wps.cn/?protocolnames=lingxi_privacy%2Clingxi_agreements&cb=…`（cb 两层编码回到 `lingxi.wps.cn`）。不要直接用 `https://lingxi.wps.cn/`：未登录时它只返回空壳 SPA、页面没有登录入口（入口 JS 的跳转逻辑专门排除了这个 host）。统一登录页手机浏览器 UA 302 到 `/v1/mobilelogin`、微信 UA 302 到 `/weixinlogin`，登录后 `wps_sid` 仍落在 `.wps.cn` 域。
 
+### ⚠️ 添加账号必须依赖 root 桥（2026-12-27 注明）
+
+上面这一步的**跳转本身要经 root 桥发 Android intent**，root 桥不可用时「添加账号」点了没反应，只提示「打开浏览器失败」。这不是登录态问题，别去重登或换号。
+
+| 渠道 | 登录地址 | 为什么不能走 App 的 `link` | 经桥的命令 |
+|---|---|---|---|
+| 讯飞 Loomy | `http://127.0.0.1:<随机端口>/wechat/qr` | `link` 只收 `https://`，本机临时服务是 http | `am start ACTION_VIEW` |
+| 商汤 Raccoon | `http://127.0.0.1:<随机端口>/raccoon/login` | 同上 | `am start ACTION_VIEW` |
+| MonkeyCode | `https://monkeycode-ai.com/login` | 面板的「浏览器/微信」二选一入口统一走 intent | `ACTION_VIEW` / `ACTION_SEND` |
+| 百智云 | `https://ai-models.app.baizhi.cloud/` | 同上 | 同上 |
+| WPS 灵犀 | WPS 统一登录页 | 同上 | 同上 |
+| 任意渠道的「用微信打开」 | — | 微信无公开「直接打开网页」intent，只能把链接当文本分享 | `am start ACTION_SEND -p com.tencent.mm` |
+
+**不依赖 root 桥的**：TRAE、MiniMax、QwenWork —— 它们的地址是 https，直接返回 `{ link }` 交给 App 打开。
+
+**比跳转更要紧的是续签**：本插件从容器捞 cookie 给 灵犀 / MonkeyCode / 百智云 续登录态（`lib/live-cookies.mjs`），读的是**别的应用的私有目录**，没有 root 就是读不到。所以 root 桥挂了时这三家表现为「凭据不可续签，需重新登录补 cookie」，号烧完只能手动重登。
+
+**为什么曾经整片失效（2026-12-27 实测）**：root 桥 12-20 从 v2 升到 v3，v2 的文件协议（`~/rootctl/in/` + `status/$id.code`）从此无人执行，而 `~/rootctl/root-run.sh` 还在原地——于是每次调用都对着没人听的入口干等到自己超时，输出**全空**，插件只能报「打开浏览器失败」。五家渠道同时挂，因为它们共用 `openUrlByIntent()` 一个函数。
+
+> 现在的 `~/rootctl/root-run.sh` 是 **v3 转发壳**：自动发现通道（`DSH_ROOT_CHANNEL` → 上次记下的 → 官方默认值 → `/dev/.dsh-root*` 逐个探活）、按命令类型分级超时（跳转 6 秒 / 捞 cookie 14 秒）、客户端放弃后任务自动作废不再执行（否则会事后突然弹出浏览器）。插件侧无需改动。
+
+**排查口诀**：判活只按「派个活、看几秒内回不回话」，例如 `printf 'id -u\n' | bash ~/rootctl/root-run.sh` 应回 `0`。**不要看任何心跳文件** —— `~/rootctl/status/alive`、`status/stat`、`/dev/.dsh-root.v3/accel` 在 v3 下都不再周期更新，只看它们会把活着的桥误判成离线。
+
+**免 root 的替代通道（未采用）**：App 自己的手机桥 socket 也支持开网页 —— 读 `/var/lib/dsh-app/phone/bridge.json`（`abstract` + `token`），按 MCP 走 `tools/call` 调 `open { url }`（http/https 都行）或 `intent { kind: "share" }`。代价是强绑 App 存活与「手机操控」开关，且**仍然救不了容器 cookie 抓取**。所以跳转可以选它，续签只能靠 root 桥。
+
 ### 覆盖的容器
 
 候选清单在 `lib/live-cookies.mjs` 的 `DEFAULT_COOKIE_SOURCES`，用 shell glob 展开，自动覆盖多用户分身：
@@ -240,3 +265,4 @@ dsh plugin --profile web add local-credit-expiry
 
 - dsh `>=0.2.1-rc.2 <0.3.0-0`
 - dsh-go 原生界面（App 内「全部功能」或输入框上方状态条打开）
+- **Android root 桥**（Magisk / KernelSU 任一）：讯飞、商汤、MonkeyCode、百智云、灵犀 五家的「添加账号」跳转，以及灵犀 / MonkeyCode / 百智云 的容器 cookie 续签都依赖它；无 root 时这几项不可用，详见上文「添加账号必须依赖 root 桥」
