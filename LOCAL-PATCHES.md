@@ -1,5 +1,60 @@
 # 本机本地补丁（未提交）
 
+## 2026-12-29（修）：Minimax 对账的块级作用域缺陷
+
+上一轮给 minimax `refreshAll` 加「判终态前重读对账」时，引用了声明在 try **内**的
+`const credential`，而该引用位于 catch 块 —— JS 块级作用域下会抛
+`ReferenceError: credential is not defined`，把「可重试失败」冒充成终态失效，
+反而**加速**误标死号。`node --check` 查不出这种错（纯运行时问题），是读
+codearts 原版时发现它把 `credential` 声明在 try 外（L42825）才对上的。
+
+**修法**：提为 try 外的 `let credential;`。buddy / trae 同款位置用同一写法，不再分叉。
+
+## 2026-12-29（补）：Buddy / Trae 续期单飞闸门
+
+**改动**：`lib/channel-pack/index.js`，仅 `BuddyAuth` / `TraeAuth` 两类，
+照本文件里已有成熟解法的 `CodeArtsAuth` 搬，不另发明。
+
+1. `readCredential(refName)` / `sameCredential(a,b)`（**按值**比：parse 每次产生新
+   对象，引用比较恒为「不相等」，会让幂等短路每轮都误判成「凭据已更新」）。
+2. `renewInFlight` 类字段 + `refreshCredentialWithGate(refName, credential)`：
+   闸门键 = **refName + refresh_token 值**。带上 RT 是让「RT 已不同」的两次调用
+   不互等（说明他处已续过，各走各的）；带上 refName 防两个不同凭据恰好同值串道。
+   ⚠️ 锁内重读**必须用调用方传入的 refName**，不能用 `this.credentialRefName` 反推
+   —— 那是默认单凭据 ref，与账号池条目的 ref 不同，用它重读会把 A 账号的令牌
+   当成「最新值」写进 B 账号。
+3. 三条入口全部收口到闸门：`refresh()`（单凭据）、`refreshAccountCredential()`、
+   `refreshAll()` 的 `refresh:` 回调（传**裸** `entry.credentialRef`，readCredential
+   内部自己加前缀，传已加前缀的值会双重前缀）。并发源：① `refreshAll` 每 30 分钟
+   含启动首轮；② 各家 `RefreshScheduler` 按 `arm(expiresAt)` 到点，与 ① 时刻独立、
+   可能重合；③ 采集侧 401/403 兜底 `account.refresh` + force。
+4. `refreshAll` 的 `credential` 提到 try **外**，catch 里补「判终态前重读对账」：
+   磁盘有材料且 RT 已异于本次所用 ⇒ 是并发重放不是死号，只对账、不写
+   `refreshable:false`（单向门，误标一次就再无人重试）。
+
+**只改这两家的依据**（面板 `channels.mjs` 有卡片 + 账号池/凭据池真有号）：
+
+| 渠道 | 情况 | 结论 |
+|---|---|---|
+| cline | **0 账号**（`card:null`、`.credentials.yaml` 无 `CLINE` ref，定时器空转） | 先误改了，已按原文件整段回滚，`git diff` 净零 |
+| loomy / raccoon | 有号但**不做 RT 轮换续签**（loomy `refreshAll` 只探测已过期；raccoon 续的是 bigmodel 侧令牌） | 不改 |
+| zcode | 凭据静态不可续 | 不改 |
+| codearts / gemini / accio | 本就有 `queueFor` 队列 | 不改 |
+
+**验证**：从 bundle 按行**原样提取** `refreshAll` / 闸门方法注入桩运行（函数体零改动，
+只补模块级自由符号）：
+
+- 闸门行为 buddy / trae 各 8 项：并发同 RT 只打一次上游、三方结果同一、结束清表、
+  他处已续短路不烧 RT、同值正常续一次、空 RT 早退不进表、失败后闸门释放、
+  不同 ref 同 RT 不串道；
+- 对账分支各 3 项：并发重放豁免（`resolve×2` 证明真进了重读）且未标死、
+  真死仍标 `refreshable:false`、重读无材料不放行；
+- minimax 对账同 3 项重跑通过（作用域修复后）。
+
+`node --check`、bundle 直接 `import` 加载（导出 44 项）、插件检查器
+`check.mjs --load` 全绿。**真实上游链路仍未实测**：buddy 剩余 543h+、
+trae 剩余 234h+，都远未进 1 小时 lead 窗口，短期不会真发续期请求。
+
 ## 2026-12-29：移除 keeper + MiniMax 续签抢救链
 
 **用户口径**：keeper 只管 codearts/minimax 两家，而这两家在渠道聚合主进程里
