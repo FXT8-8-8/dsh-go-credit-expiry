@@ -1,5 +1,68 @@
 # 本机本地补丁（未提交）
 
+## 2026-12-29：移除 keeper + MiniMax 续签抢救链
+
+**用户口径**：keeper 只管 codearts/minimax 两家，而这两家在渠道聚合主进程里
+本就有每 30 分钟 + 启动首轮的 `refreshAll`，判据还更完整；keeper 与主进程
+并行会让**同一份一次性 refresh_token 被消费两次**，上游判重放后整条链作废。
+keeper 是 `spawn({detached:false})` 子进程，App 被杀时它与主进程一起消失，
+对「离线期间保活」本就没有作用 ⇒ 直接删除，不留可选项。
+
+**改动 1（keeper 移除）**：删除 `lib/gateway/lib/core/keeper{,-all-main,-main}.js`
+（692 行）；`lib/gateway/lib/index.js` 去掉 `startKeeper` import、启动块与
+`keeper?.stop()`。`manager.js` 里的「keeper 竞态自愈（从磁盘重读 token）」**保留**
+—— 它对插件内其它并发路径仍有用。运行时残留 `model-pool/.keeper.{lock,log}` 已清。
+
+**改动 2（MiniMax 抢救链）**：`lib/channel-pack/index.js`，逐字移植自
+`dsh-providers-hub@2.67.261228`（本 bundle 固化自更早版本，四件全缺）。
+现场动因：12-28 三个 minimax 号在同一小时内从「续期成功」变成
+`this refresh token can no longer be used`。
+
+1. **终态判据收窄** —— 新增 `MiniMaxRefreshFailureError`（带 `status` /
+   `oauthError` / `transport` 结构化详情），`refreshMinimaxCredential` 的两个
+   失败出口都改抛它。旧判据 `/invalid_grant|expired|revoked/i` 会把
+   `certificate has expired`、503 的 `token expired`、429 的 `key expired soon`
+   全判成死号，而 `refreshable:false` 是**单向门**（refreshAll 与巡检都 continue）。
+   新判据 `isMinimaxTerminalRefreshError` 按「⓪a transport 显式标记 → ⓪b 结构化
+   oauthError（5xx/429/408/401/403 除外）→ ① 传输层 → ② 状态码黑名单 → ③ 只认
+   精确词」的顺序判，任何一步不确定都返回 false（宁可漏判，不可误判）。
+   ⚠️ 比上游多补一格：本机实测 `AbortSignal.timeout()` 抛的是 `DOMException`，
+   真因只在 **name**（`TimeoutError`）上，`code` 是**数字 23**、message 不含
+   connect|request 前缀 ⇒ 上游的 code/message 两条判据都吃不到，这里显式读 name。
+2. **历史代际 + 回退抢救** —— `mergeMinimaxPreviousTokens`（≤3 代、新→旧、去重）
+   与 `grantMinimaxWithSalvage`：当前代非终态失败隔 1.5s 重试一次，之后**不论终态
+   出现在第几次**都继续回退历史代际。上游审计在此连打穿过两次（「重试转终态」与
+   「重试仍非终态」两支都会跳过历史代际），移植时两处都已合进单一循环。
+   ⚠️ 与上游的一处**有意偏差**：已确认作废（终态）的那把只打一次即 `break`，
+   不再对同一把死钥匙重复请求（上游的 `continue` 分支会多撞一次）。
+   ⚠️ 另一处守卫：上游未下发新 RT 时 `parseMinimaxTokenGrant` 会 `?? previousRefreshToken`
+   复用旧值，那种情况下「用掉的这把」就是**当前有效钥匙本身**，不能压进历史栈
+   （否则下次回退第一把就撞自己刚用的那把，必被判重放）。
+3. **单飞闸门** —— `renewInFlight`，key 用 **refresh_token 本身**而非 ref 名：
+   并发危害的准确定义是「同一把一次性钥匙被同时消费两次」；RT 不同说明一方
+   已续过并落盘，各自独立走即可。
+4. **身份字段继承** —— `inheritMinimaxIdentity`（nickname / user_id / account_id /
+   email / phone）。`refreshAccountWithReconcile` 的 save 是**整体覆盖**落盘，
+   而 `parseMinimaxTokenGrant` 只构造令牌五件套 ⇒ 不继承则每续一次丢一次。
+   4 条续期路径收口到 `refreshCredentialFor` 唯一出口（含默认单凭据 `refresh()`）。
+5. **标死前重读对账** —— `refreshAll` 的终态分支先重读凭据：若磁盘已有材料且
+   `refresh_token` 已异于本次所用（= 他处先续成功、我方拿过期快照撞重放），
+   则只对账**不标死**。与本地 codearts 的 refreshAll 同款口径。
+
+**验证**：终态判据 12/12、抢救链 7/7、真实类体闸门与继承 5/5 全过
+（用例覆盖上游两轮审计的击穿点：网络错→重试转终态、网络错→重试仍非终态）。
+`node --check` + 插件检查器 `check.mjs --load` 全绿。改动分 8 个 hunk，
+锚点全部落在 minimax 区域（`MINIMAX_OAUTH_TIMEOUT_MS` / `refreshMinimaxCredential` /
+`MinimaxAuth`），未触及 buddy / trae / codearts / raccoon 的续签路径。
+
+**真实上游链路（「续期真成功且 RT 轮换」）尚未实测**：需下次重启引擎加载新代码后，
+等号进入 lead 窗口由主进程实跑；也可手动触发（重启后调 RPC 或等 13:34 前那轮定时）。
+
+**未同步的 upstream 项**：`minimax-refresh-journal.js`（JSONL 观测日志）、
+60s 专属巡检、`MINIMAX_TERMINAL_COOLDOWN_MS`（终态冷却）。本地已有 30 分钟
+定时 + 401 force 兜底，journal 与巡检属观测/加速设施，移植会牵动 adapter 接线，
+暂不引入；若要排查续期频率，再单独补。
+
 ## 2026-12-20（最终版）：CodeArts 并发闸门——只保留串行，其余全部还原
 
 **用户口径**：CodeArts 撞并发（上游全局 ≈3 槽、跨账号共享）的根因是
