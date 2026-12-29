@@ -853,3 +853,51 @@ trae 大额 12-30 的 1399/1500、12-31 的 500 等逐笔；loomy 3 · autoclaw 
 autoclaw 与 lingxi 都在 50 行以内，**全部渠道可见**。
 
 **脚注同步**：`同一账号 100 分及以下的每日小额合并为一行（到期列 最早→最晚，积分列 合计+笔数）`。
+
+---
+
+## 0.7.x · autoclaw 补齐四个缺口（2026-12-29）
+
+对比上游后确认的四处，一次性补齐：
+
+### 1. 消息序列化对齐引擎（**多轮工具调用不再丢块**）
+
+旧 `serializeMessages` 只认 `{type:'text'}` / `{type:'image_url'}`：
+引擎的 `ContentBlock[]` 里 **tool-call 块 / role=tool 消息 / image 块全被丢**。
+新实现按 OpenAI chat 形状转：
+
+| 引擎消息 | 发到上游 |
+|---|---|
+| user（text + image） | `content` 字符串；有图 → `[{type:'text'}, {type:'image_url', url:dataURL}]` |
+| assistant（text + tool-call） | `content` + `tool_calls:[{id,type:'function',function:{name,arguments}}]` |
+| `role:'tool'`（toolCallId） | `{role:'tool', tool_call_id, content}` |
+| tool 结果里有图 | 额外补一条 user 图片消息 |
+| system / developer | system |
+| reasoning 块 | 不回传 |
+| `tool-result` 块（旧 Anthropic 形状） | 拆成独立 tool 消息 |
+
+### 2. 图片真正内联（之前传图直接 400）
+
+- `collectAutoclawImages` 收集 image 块（递归 tool-result）；
+- 模型不支持 image → `UNSUPPORTED_CONTENT`；readImage 未接/读不到 → 明确报错，**不静默丢图**；
+- `readImage(ref)` → `Buffer.from(data).toString('base64')` → data URL；
+- `local-mkbz-llm` 给 autoclaw 接线传了 `readImage`（与 monkeycode/baizhi 同一个）。
+- **实测**：mock 走通 `data:image/png;base64,...`。
+
+### 3. max_tokens 夹取
+
+上游硬下限 **10000**（更小回 406）、上限 **131072**（更大回 400）。
+`clampAutoclawMaxTokens(requested, modelMax)`：`[10000, min(modelMax, 131072)]`；
+没给就不发这个字段。**实测真实上游**：maxTokens 500 → 发 10000 → 正常返回「收到」。
+
+### 4. 错误分类
+
+`autoclawErrorCode(status, text)` 按引擎 `LLM_FAILURE_CODES` 映射（**先额度后认证**，上游注明的顺序）：
+
+- 报文含 `insufficient|quota|balance|积分不足|余额不足|额度不足` → `QUOTA`
+- 401/403 / `unauthorized|token expired|未登录|用户不存在` → `AUTH`
+- 429 → `RATE_LIMIT`；400/406/422 → `INVALID_REQUEST`；5xx → `SERVER`；其余 `UNKNOWN`
+- 请求异常：`AbortError` → `ABORTED`；timeout → `TIMEOUT`；其余 → `TRANSPORT`
+- LlmError 带 `{ status }` 事实。
+
+**实测** 402/积分不足→QUOTA、403/用户未登录→AUTH、429→RATE_LIMIT、400→INVALID_REQUEST。
