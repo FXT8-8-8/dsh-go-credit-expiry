@@ -547,3 +547,17 @@ autoclaw 的兜底链：`user_phone` → `user_name` → **JWT payload 的 `jti`
 
 **修法**：加 `export const inject = ['credentials', 'commands', 'llm']`，
 apply 里直接 `ctx.llm` 接线。
+
+## 0.7.x · 适配器注册完必须广播（2026-12-29，第二次修）
+
+**上一次只修了一半**：本地三家广播了，channel-pack 那批没广播 ⇒ 反而显得
+「本地的先出现、其它的后出现」。**根因在 channel-pack 侧**。
+
+**为什么 channel-pack 原来不广播**：它的广播只挂在各适配器的 `onCatalogLoaded`
+回调上（`broadcastCatalogChanged(ctx)`），而那是「**目录被拉取时**」才触发的 ——
+构成「拉目录 → 触发广播 → 再拉」的自循环。**首次拉目录时这批 provider 还没注册**
+（自举接管要 ~13 秒：首次检测 9s + 二次确认 4s）⇒ App 拉到的目录缺它们
+⇒ 表现为「要手动刷第二次才出现」。
+
+⇒ 在 channel-pack 的 `apply()` 末尾（注册完所有适配器之后）**主动广播一次**，
+App 就会重拉目录把这批补进去。
