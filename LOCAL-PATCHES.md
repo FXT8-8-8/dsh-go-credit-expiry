@@ -901,3 +901,23 @@ autoclaw 与 lingxi 都在 50 行以内，**全部渠道可见**。
 - LlmError 带 `{ status }` 事实。
 
 **实测** 402/积分不足→QUOTA、403/用户未登录→AUTH、429→RATE_LIMIT、400→INVALID_REQUEST。
+
+---
+
+## 0.7.x · 长条通知跟随当前模型渠道 + 账号（2026-12-29）
+
+**需求**：选了 loomy 的模型 → 长条显示 loomy 的积分；选 trae → 显示 trae 的积分；
+账号也跟着变（显示该渠道「当前会用来推理的账号」）；该渠道 30 天内没有到期额度 → 回退默认（最早到期那笔）。
+
+**实现**：
+- `currentModelSelection(sessionId)`：`PLUGIN_CTX.get('agents', false)?.get(sessionId)?.model?.current()` → `{provider, model}`；
+- `currentAccountOf(provider, model)`：channel-pack → `accountPool.getAvailableAccount`（与适配器取号同口径），
+  失败回退 state.json 账号数组顺序里第一个启用的；mkbz → 账号顺序文件第一个启用号；灵犀 → `lingxi.json.activeAccount`；
+- `buildText(locale, target)`：按 provider 筛 `snapshot.grants` 里 30 天内到期的（`expiresAt>0 && daysLeft<=WINDOW_DAYS`），
+  能定位账号就只取该账号的；否则取该渠道的；没有则回退原默认（`groupGrants()` 最早到期那笔）；
+- 文案加入账号昵称（`渠道 账号 日期 · 金额分`），24 字放不下依次降级：全名+账号 → 简称+账号 → 简称 → 日期+金额；
+- 模型切换即时刷新：监听 `ctx.on('session/event')`，`event.type === 'model/selection'` 时调当前 `stripPush()`；
+- `groupGrants(grants = snapshot.grants)` 泛化（可按子集分组）。
+
+**实测**（test host）：loomy → `Loomy 风与光 12-30 · 3968分`；trae → `TRAE 12-30 · 1499分`；
+autoclaw → `AutoClaw 01-05 · 9899分`；lingxi → `WPS 灵犀 01-26 · 252分`；无模型/其它会话 → 默认 `Loomy (讯飞) 12-30 · 1.4万分`。
