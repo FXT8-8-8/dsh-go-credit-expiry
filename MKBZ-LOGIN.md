@@ -41,3 +41,22 @@ refs:
 
 凭据落盘后**重启引擎**（或等采集轮），面板就会认领账号、采余额、签到按钮可用。
 magicrew 签到 = 登录积分（国内 +200/天、国际 +50/天），autoclaw 签到 = 每日额度。
+
+## autoclaw（智谱）—— 手机号验证码，手机上直接做
+
+autoclaw 的登录是**纯 HTTP 短信验证码**，不是网页 OAuth ⇒ 不需要浏览器、不需要桌面端，
+脚本在手机上就能跑完：
+
+```
+node login-autoclaw.mjs <11位手机号> --send-only    # 只发验证码
+node login-autoclaw.mjs <11位手机号> <验证码>        # 发码 + 登录 + 写凭据
+```
+
+流程：`POST /userapi/v1/agent-send-code` → 收短信 → `POST /userapi/v1/agent-login`
+→ 写出 `AUTOCLAW_ACCOUNT_<8位大写>` 凭据 → 重启引擎 → 面板认领。
+
+凭据内容：`access_token` / `refresh_token` / `expires_at` / `device_id` / `nickname`。
+`device_id` 每次登录新生成（风控视角更干净；不要复用别家的）。
+
+⚠️ **国际站（autoclawintl）不走这条路** —— 它是 Z.ai OAuth（浏览器授权），且需要
+境外出口（实测 `autoglm-api.autoglm.ai` 不挂代理时国内直连可达，挂了反而绕远）。
