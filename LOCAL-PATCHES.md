@@ -469,3 +469,27 @@ autoclaw 的兜底链：`user_phone` → `user_name` → **JWT payload 的 `jti`
 
 **顺带修**：autoclaw 登录响应的 token 带 `Bearer ` 前缀，写凭据时没剥 ⇒ 下游拼成
 `Bearer Bearer eyJ...` ⇒ 上游回 410000「用户未登录」。
+
+## 0.7.x · autoclaw 推理适配器（2026-12-29）
+
+**为什么要自己写**：上游 dsh-providers-hub 的 `autoclaw-adapter.js` 依赖
+`openai-compat.js`（`serializeMessages` / `consumeOpenAiSse`）、`llm-error-compat`、
+`catalog-broadcast`、`model-catalog`、`llm-register-compat` —— 本地 bundle 只固化了
+其中一部分（`collectImages` 有，`serializeMessages`/`consumeOpenAiSse` 没有）
+⇒ 搬不过来，改为自己实现精简版（`lib/mkbz/autoclaw-llm.mjs` + `autoclaw-adapter.mjs`）。
+
+**五个协议坑（都是真机取证）**：
+
+1. **`X-Version` 是硬校验头** —— 缺它 → **HTTP 500 且响应体为空**
+   （不像 401/400/406 给原因，症状极具误导性：看起来像服务端坏了）。
+   其余 9 个客户端头单独加都不改变 500，唯 `X-Version` 是关键项。
+2. **鉴权走 `X-Authorization`**（不是 `Authorization`）。
+3. **签名三头**：X-Auth-Appid / X-Auth-TimeStamp / X-Auth-Sign（md5(appId&ts&appKey)）。
+4. **首条 system 必须精确等于白名单前缀**（网关做精确匹配，不匹配回 406）；
+   用户自己的 system 提示词拆成**第二条**保留（人设/工具不丢）。
+5. **思考档位必须本地校验** —— 上游对非法档位**回 200 并按最贵那档跑**，
+   静默透传 = 用户为 `max` 付钱却在界面看到「未思考」⇒ 丢弃时必须留痕。
+
+**实测**：模型目录 7 个（`zai_auto` / `zai_auto-fast` / `zai_glm-5.4` / `zaicoding_glm-5.3`
+/ `zai_glm-5.3-flash` / `zai_glm-5.3-flashx` / `zai_glm-5.3-flashx-legal`，部分支持图片），
+`zai_auto` 真模型响应正常。
