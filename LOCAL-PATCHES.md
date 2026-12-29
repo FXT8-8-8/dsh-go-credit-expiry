@@ -314,3 +314,36 @@ const codeartsSlotGate = createCodeArtsSlotGate(...);  // 模块级 ⇒ 全局�
 ### 验证
 
 探针实测「闸门 2 + 并发 6 + 撞槽退避 45 秒」⇒ **6/6 全部成功，0 失败**。
+
+## 0.7.x · 渠道级主动最小请求间隔（移植 dsh-providers-hub@2.67.261228 rate-limit.js）
+
+**问题**：采集侧有 `throttleHost`（按域名 2.5s+抖动），但**推理路径**没有任何渠道级
+节流。面板 17 个号（buddy/trae/raccoon/codearts 各 3、minimax 2），额度耗尽时自动
+切号 —— 正是上游 issue #230 记的「逐级放大：一个号撞限流 → 换下一个 → 又撞 →
+又冷却，短时间连续请求把整个池一起打进风控」形态。
+
+**改动**（全部在 `lib/channel-pack/index.js`）：
+
+1. **schema + 三处存取**：`requestIntervals: Schema.dict(Schema.any()).default({})`，
+   SettingsStore / FileStore 的 load/save 同步加键，`sanitizeRequestIntervals`
+   清洗非法输入（钳到 [0, 600000]，脏值回 `{}` = 不启用）。
+2. **AccountPool**：`requestIntervalsCache` 字段 + `queueStoreSave` 快照 +
+   `requestIntervals()` getter（`ensureLoaded` 后返回进程内权威副本）。
+3. **`RequestRateLimiter`**：渠道级/模型级**各自计时、取较大者**；三条纪律照抄上游：
+   - 失败请求也计入间隔（`lastSentAt` 写在开始迭代流**之前**，不等流结束）；
+   - 等待只排队、**绝不写账号冷却标记**（不碰 AccountPool / modelRateLimits）；
+   - 计时只活进程内存、零落盘。
+   单渠道 `tail` Promise 链串行化（并发调用排队，不并行发出）；abort 中断不挂死。
+4. **接线两处**：`registerAdapterIdempotent` 里 `target = withProviderRequestRateLimit(...)`
+   （Proxy 只代理 `stream` / `prepareCall`，其余透传）；`apply` 里
+   `rateLimitConfigSource = () => pool.requestIntervals()`。
+
+**默认空 = 完全不启用**：未配置时 `hasRequestInterval` 早退，包装层透传，
+零行为变化。要启用往 state 写 `{"raccoon": {"channelMs": 8000}, "trae": {"channelMs": 5000}}`。
+
+**验证**：真码提取（非复制品）12/12 通过 —— 无配置零行为变化、渠道级间隔等待、
+模型级取大者、失败计入、并发串行排队、abort、reset、脏配置钳制、包装层透传/
+节流、prepareCall 内层 stream 也被节流、sanitize 清洗。
+
+**如实登记的限制**：`lastSentAt`/`tail` 进程内有效，多实例时用户配置的间隔实际减半
+（本机单引擎实例，无影响）。
