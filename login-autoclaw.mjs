@@ -22,8 +22,11 @@
  */
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 
-const CREDS_PATH = '/root/.dsh/.credentials.yaml'
+/** 凭据文件路径：`DSH_HOME` 优先（缺省 ~/.dsh），不写死 /root/.dsh。 */
+const CREDS_PATH = join(String(process.env.DSH_HOME ?? '').trim() || join(homedir(), '.dsh'), '.credentials.yaml')
 const APP_ID = '100003'
 const APP_KEY = '38d2391985e2369a5fb8227d8e6cd5e5'
 const SOURCE_ID = 'autoclaw'
