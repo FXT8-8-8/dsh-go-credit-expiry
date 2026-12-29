@@ -1,5 +1,92 @@
 # 本机本地补丁（未提交）
 
+## ★ 自写适配器必须满足的引擎契约（2026-12-29 整理）
+
+> 移植上游适配器时这些由 `createModelCatalog` / `openai-compat` 封装好了；
+> **自己写适配器就得自己满足**，否则症状极其误导（注册成功、余额正常，
+> 但模型不可用 / 不显示 / 只显示思考）。
+> 下面每一条都是本机踩出来的，附引擎源码位置。
+
+### ① chunk 形状（dsh-llm `AssistantStreamAccumulator.push`）
+
+| 类型 | 形状 |
+|---|---|
+| 文本 | `{ type: 'text-delta', index, text }` |
+| 思考 | `{ type: 'reasoning-delta', index, text }` |
+| 工具 | `{ type: 'tool-call-delta', index, id, name?, argumentsDelta }` |
+
+`index` 必填（`safeIndex` 校验）、`text` 必须是字符串。
+**只发 `{ text }` 会落到 `assertNever`** ⇒ 报
+`unreachable variant in AssistantStreamAccumulator.push: {"reasoning":"The"}`
+——报错里带着内容片段，看着像「模型返回了奇怪的东西」，实际是自己的形状不对。
+
+### ② 每种 block 用**独立 index**
+
+引擎的 `BlockAssembler.ensure(index, blockType)`：**同一个 index 只会创建一个块**，
+blockType 由**第一个** chunk 决定。思考与正文都发 `index:0` ⇒
+**正文被并进思考块** ⇒ 界面只显示思考过程、没有回复。
+
+⇒ 思考 `0` / 正文 `1` / 工具调用 `2+`（上游 openai-compat 用 `nextIndex++`）。
+
+### ③ `listModels` 的元数据（dsh-llm `LlmRuntime.listModels`）
+
+每条模型必须带 **`provider`**（且 `=== provider`）、`id`、`name`（非空）、
+`id` 不重复。缺 `provider` ⇒ 抛 `INVALID_CATALOG` ⇒
+**整个 provider 的模型列表作废**（注册成功、余额正常，但模型选择里没有它）。
+
+### ④ `resolveModel` 的元数据（`LlmRuntime.normalizeModelInfo`）
+
+必须带：`provider`（`=== provider`）、`id`（**与请求 id 逐字相等**）、`name`（非空）、
+**`context.contextWindow`（上下文长度在 `context` 里，顶层 `contextWindow` 不算数）**、
+`defaultMaxTokens`（正安全整数）。
+
+⇒ 想在 App 的模型选择界面显示**思考档位轴**，还要给
+`reasoning: { efforts: [{id, name}], defaultEffort }` ——
+不给 ⇒ 引擎抛 `INVALID_MODEL_REASONING`（档位轴不显示）。
+
+`efforts` 顺序 = **强度序（弱→强）**；`defaultEffort` 用**具名常量**，
+不得用 `efforts[0]` 反推（顺序一改就静默翻成最弱档）。
+
+### ⑤ 宿主给的工具定义有两种形态，都要认
+
+① 扁平 `{ name, description, parameters }` ② OpenAI
+`{ type: 'function', function: { name, ... } }`。
+只按 ① 转 ⇒ 拿到 ② 时产出 `{"type":"function","function":{}}`（function 全空）
+⇒ 上游 **HTTP 400「API 调用参数有误」**。
+
+### ⑥ 插件要声明 `inject` 才能在 apply 里拿到 llm
+
+cordis **只把声明过的服务**注入 apply 的 ctx。没声明 ⇒ `ctx.llm` 是 undefined
+⇒ 只能 `ctx.inject(['llm'], …)` 二次等待 ⇒ **同一插件里的渠道也不同步加载**
+（要刷第二次才在模型选择里出现）。
+
+```js
+export const inject = ['credentials', 'commands', 'llm']
+```
+
+### ⑦ 注册完必须广播 `llm/adapters-updated`
+
+引擎的 `llm.registerAdapter()` **只在 dispose 时广播**，注册时不广播 ⇒
+App（`ModelDirectoryResolver` 靠该事件重拉目录）不知道多了 provider。
+
+⇒ **注册成功后主动广播一次**（微任务里 emit）。
+注意：只挂在适配器的 `onCatalogLoaded` 回调上**不够**——那是「目录被拉取时」
+才触发的自循环，首次拉目录时 provider 还没注册。
+
+### ⑧ 让位靠**事实判断**，不靠第三方服务的存在
+
+查 llm 注册表（`listProviders` / `listModels`）来判「谁注册过了」，
+而不是「某个插件在不在」。靠后者 ⇒ 那个插件一停，两边都不注册，渠道全没了。
+
+### ⑨ 模型目录要有缓存 + single-flight
+
+引擎的目录流程是 `listModels` 一次 + `resolveModelInfo` **每个模型一次**
+（后者并发）。适配器若每次都拉目录 ⇒ N 个模型 = N+1 次并发上游请求 ⇒
+上游限流时 App 面板**永久转圈**（**不报错、就是不返回**）。
+
+⇒ 目录缓存几分钟 + 并发首次用同一个 promise。
+
+
 ## 2026-12-29（补二）：Raccoon 续期单飞闸门
 
 **先纠正一条误判**：上一轮我列的「① 推理路径缺 401 就地自愈」是错的。当时只读了
@@ -669,3 +756,51 @@ partial）⇒ **正文被追加进思考块** ⇒ 最终只呈现为思考。
 **实测**：上游 `finish_reason=tool_calls`、参数解析正确；
 引擎侧 `BlockAssembler` 最终组装出
 `{type:'reasoning'}` + `{type:'tool-call', id, name, arguments}`。
+
+---
+
+## ★ 接入一个新渠道的检查清单（照着做就不会踩上面那 9 条）
+
+### 协议层（从上游 dsh-providers-hub 取真机取证的实现）
+
+1. **抄上游的实现，别自己猜协议** —— 但**只抄协议层**（端点、字段名、请求头、
+   签名算法），适配器层自己写（上游的依赖树 `openai-compat` / `llm-error-compat` /
+   `catalog-broadcast` / `model-catalog` 在本机 bundle 里往往没固化）。
+2. **把上游的「实测坑」注释一并抄过来** —— 那些是踩出来的，比代码本身值钱。
+   例如 autoclaw 的：`X-Version` 必带（缺它 → 500 空 body）、鉴权走 `X-Authorization`、
+   首条 system 要精确等于白名单前缀、思考档位是顶层 `reasoning_effort`、
+   refresh 响应带 `Bearer ` 前缀、签到前必须先 refresh。
+3. **字节级提取凭据时不要用文本正则** —— leveldb/IndexedDB 块头夹着不可打印字节，
+   `[^ -~]` 会把它们吃掉 ⇒ token 变短、签名不对 ⇒ 上游回「用户不存在」这种
+   极具误导性的错误。签名若是 **base64 文本**（不是原始二进制），
+   按「32 字节」切会切坏它。
+
+### 适配器层（对照上面 9 条契约）
+
+4. `providerInfo(provider)` → `{ id: provider, name: '非空' }`（id 必须原样保留）。
+5. `listModels(provider)` → 每条带 `provider` / `id` / `name`。
+6. `resolveModel(provider, model, signal)` → 带 `provider` / `id` / `name` /
+   `context.contextWindow` / `defaultMaxTokens`，要档位就加 `reasoning`。
+7. `stream(options)` → 产出的 chunk 严格按 ① 的三种形状，**每种 block 独立 index**（②）。
+8. 工具定义用 `normalizeTool` 兼容两种形态（⑤）。
+9. 注册成功后广播 `llm/adapters-updated`（⑦）；目录加缓存（⑨）。
+
+### 接线层
+
+10. 插件导出 `export const inject = ['credentials', 'commands', 'llm']`（⑥）。
+11. 让位靠查 llm 注册表，不靠第三方插件在不在（⑧）。
+12. **凭证获取**：网页登录态类 → root 抓容器 cookie / localStorage；
+    短信验证码类 → 纯 HTTP 发码+登录脚本（不需要浏览器）。
+13. **token 续签**：access_token 有寿命的（autoclaw 2 小时、monkeycode 看上游），
+    续签要挂在**真正需要它的地方**（采集 + 推理），
+    别只挂在签到链路上——摘掉签到时很容易把续签一起摘掉。
+
+### 验证（每一步都用引擎自己的代码验，不要只看「没报错」）
+
+14. 目录：`await llm.listModels(provider)` 走引擎的校验（`provider` 字段、
+    id 不重复）。
+15. 模型信息：`await llm.resolveModelInfo(provider, id)` 走 `normalizeModelInfo`。
+16. 流：用引擎的 `AssistantStreamAccumulator` 收一遍（验 chunk 形状），
+    再用 `BlockAssembler.assembled()` 看**最终组装出的块**（验 index 分配）——
+    「有 chunk」不等于「组装出独立的正文块」。
+17. 真打一次上游（带工具），看 `finish_reason` 与工具参数。
