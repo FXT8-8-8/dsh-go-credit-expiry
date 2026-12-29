@@ -1,5 +1,61 @@
 # 本机本地补丁（未提交）
 
+## 2026-12-29（补二）：Raccoon 续期单飞闸门
+
+**先纠正一条误判**：上一轮我列的「① 推理路径缺 401 就地自愈」是错的。当时只读了
+请求前的过期预判（L34548），没往下看请求返回后的分支。实测六家 adapter **全部已有**
+「撞 401/403 → `options.refresh()` → 重取凭据 → 重发」：
+
+| 渠道 | 证据行 |
+|---|---|
+| codearts | L34714 `isAuthError(...) && !authRefreshed` |
+| buddy | L36443（另有换号重试循环，L36497 非 401/403 才 break） |
+| trae | L39062 |
+| cline | L40665（先排 `isClineRegionForbidden` 区域封锁误判） |
+| loomy | L41341 |
+| raccoon | L41844 |
+
+`registerRaccoonLlm` 注入的 `refresh:`（L70791）也已正确分派到
+`refreshAccountCredential(entry.credentialRef, ...)`，不存在「刷到默认单凭据」的错位。
+⇒ 魔桥的 probeAndHeal 这项，渠道聚合已经追平，**不改**。
+
+**实际补的是 ②：Raccoon 三条续期入口全无互斥**。已核实（非推测）：
+
+- 三个账号凭据里都真有 `refresh_token`（`RACCOON_ACCOUNT_*` 六个字段）；
+- `refreshRaccoonCredential` 是消费型续期（POST `/auth/refresh`，返回新 access + 新 RT）；
+- 本文件 9 家 provider 中有锁的是 codearts / gemini / accio / buddy / trae / minimax 六家，
+  raccoon 与 cline 没有，而 cline 本机 0 账号、raccoon 有 3 个真账号。
+
+**改动**：`lib/channel-pack/index.js`，仅 `RaccoonAuth` 类内 4 个 hunk。
+照上一轮 buddy/trae 的同一模板（不另发明）：
+
+1. `renewInFlight` 类字段 + `readCredential(refName)` + `sameCredential(a,b)`
+   + `refreshCredentialWithGate(refName, credential)`，闸门键 = refName + RT；
+2. 两条入口收口到闸门：`refresh()`（单凭据）与 `refreshAccountCredential()`
+   （传**裸** `refName`，readCredential 内部自己 `credentialRef9()` 加前缀）；
+3. **不加**「判终态前重读对账」—— 已核实 raccoon 的 `refreshAll` 终态分支
+   （L47711）只记日志、**不写** `refreshable:false`，本就没有单向门，
+   加对账属于无的放矢。保持最小增量。
+
+**验证**：从 bundle 按行原样提取「字段声明 + 三个方法」注入桩
+（L47518 字段 + L47536-47670 方法，函数体零改动），10 项全过：
+并发同 RT 只打一次上游、三方结果同一、闸门结束清空、他处已续短路不烧 RT、
+短路有日志、同值正常续一次、空 RT 早退不进表、失败后闸门释放、
+不同 ref 同 RT 不串道、readCredential 单次前缀（防双重前缀）。
+
+⚠️ 测试过程中提取范围漏掉 `renewInFlight` 字段声明时，闸门立刻抛
+`Cannot read properties of undefined (reading 'get')` —— 反向证明注释里
+「漏声明比不加闸门更糟」那条是真风险，不是套话。
+
+`node --check`、bundle `import` 加载（导出 44 项）、`check.mjs --load` 全绿。
+真实上游链路未实测：raccoon `expiresAt` 剩 103h+，短期不会进续期窗口。
+
+**③ 也无需改**：`startAutoCheckinWatchdog` 的 `retryTries` 声明在函数体内、
+定时器回调外（L3615，缩进 2），跨轮存活，且只在**一家都没成功**时才计数
+（L3654 有成功就 `mkbzLocalDaySet`）——即「连续 3 轮全败」才封当天，
+不是「一次失败封整天」；而 429 另有 `core/cooling.mjs` 的冷却表按
+retry-after 兜着。与魔桥的 30 分钟重探只是写法差异，不构成落后。
+
 ## 2026-12-29（修）：Minimax 对账的块级作用域缺陷
 
 上一轮给 minimax `refreshAll` 加「判终态前重读对账」时，引用了声明在 try **内**的
