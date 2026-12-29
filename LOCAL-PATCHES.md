@@ -629,3 +629,27 @@ access_token（**只有 2 小时寿命**）一过期，账号就再也取不到�
 不给的话 App 的模型选择界面**不显示档位轴**（引擎会因 `reasoning.efforts` 为空
 抛 INVALID_MODEL_REASONING）。数组顺序 = 强度序（弱→强），默认档用具名常量
 `high`（`max` 实测单次可达 170~192 秒，日常代价过高）。
+
+## 0.7.x · 思考与正文必须用不同的 chunk index（2026-12-29）
+
+**症状**：autoclaw 回复**只显示思考过程、没有正文**。
+
+**根因**：引擎（dsh-llm 的 `Assembler.ensure`）用 `chunk.index` 作块的键：
+
+```js
+ensure(index, blockType) {
+  let partial = this.partials.get(index)
+  if (!partial) { partial = { blockType, … }; this.partials.set(index, partial) }
+  return partial
+}
+```
+
+⇒ **同一个 index 只会创建一个块，blockType 由第一个 chunk 决定**。
+思考先到（`index:0` ⇒ blockType='reasoning'），正文后到（`index:0` ⇒ 复用同一个
+partial）⇒ **正文被追加进思考块** ⇒ 最终只呈现为思考。
+
+⇒ 每种 block 必须**独立编号**（上游 openai-compat 用 `nextIndex++`）：
+思考 `index:0` / 正文 `index:1` / 工具调用 `index:2+`。
+
+**实测**：修前 accumulator 只有 1 条记录（正文并进思考），
+修后 2 条（`reasoning-chunks#0` + `text-chunks#1`）。
