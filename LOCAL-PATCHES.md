@@ -601,3 +601,31 @@ access_token（**只有 2 小时寿命**）一过期，账号就再也取不到�
 - **推理侧**（`autoclaw-adapter.refreshIfExpired`）：同款，换完写回凭据。
 
 ⇒ 适配器要写回凭据 ⇒ 槽位补 `credentialRef`（原来只有 accountId）。
+
+## 0.7.x · 适配器 chunk 形状必须与引擎一致（2026-12-29）
+
+**症状**：autoclaw 推理报 `unreachable variant in AssistantStreamAccumulator.push:
+{"reasoning":"The"}` —— **所有模型都用不了**。
+
+**根因**：引擎（dsh-llm 的 `AssistantStreamAccumulator.push`）按 `chunk.type` 分派：
+
+| 类型 | 形状 |
+|---|---|
+| 文本 | `{ type: 'text-delta', index, text }` |
+| 思考 | `{ type: 'reasoning-delta', index, text }` |
+| 工具 | `{ type: 'tool-call-delta', index, id, name?, argumentsDelta }` |
+
+`index` 必填（`safeIndex` 校验）、`text` 必须是字符串。
+**只发 `{ text }` 会落到 `assertNever` ⇒ 报 unreachable variant** ——
+而报错信息里带着内容片段（`{"reasoning":"The"}`），看起来像「模型返回了奇怪的东西」，
+实际是**自己的 chunk 形状不对**，极难定位。
+
+**思考档位（顺带修）**：协议是顶层 **`reasoning_effort`**（`'low'|'high'|'max'`），
+不是 `thinking: {…}` 对象；也**不发** `thinking_level`（那是桌面端 SQLite 的
+`work_runs.thinking_level` 本地列与埋点字段，不是协议字段；双发的风险是给上游
+不认识的字段赋值，最坏被 schema 校验拒整个请求）。
+
+另外要带 **reasoning 元数据**（`efforts` 三档 + `defaultEffort`）：
+不给的话 App 的模型选择界面**不显示档位轴**（引擎会因 `reasoning.efforts` 为空
+抛 INVALID_MODEL_REASONING）。数组顺序 = 强度序（弱→强），默认档用具名常量
+`high`（`max` 实测单次可达 170~192 秒，日常代价过高）。
