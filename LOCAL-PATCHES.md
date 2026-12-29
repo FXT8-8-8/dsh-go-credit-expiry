@@ -422,3 +422,28 @@ identityOfRef 七前缀 / 三处分派 / builtinModels / 迁移清单）与
 另：`/userapi/v1/user-info` 是 **POST** 端点，签到状态查询也得 POST（用 GET 恒拿不到状态）。
 
 **实测**：账号 13730452907（user_id 974778）→ 签到 claimed、余额 10000（奖励积分桶）。
+
+## 0.7.x · magicrew 国内版真实账号全链路（2026-12-29）
+
+**根因（查了两天）**：真正能用的凭据**在 IndexedDB，不在 localStorage**。
+
+| 位置 | 内容 | 上游反应 |
+|---|---|---|
+| localStorage `auth_token` | JWT（user_id 653） | `2155 用户不存在`（不认） |
+| **IndexedDB `access_token`** | JWT（iss 996413452506918912） | ✅ 认 |
+| **IndexedDB `magic_organization_code`** | `iauc4g6l55eb` 形态（**不是** `org-` 前缀） | ✅ 缺了回 `2182 用户所在组织不存在` |
+
+**三个必须记住的坑**：
+
+1. **签名是 base64 文本（64 字符），不是原始二进制** —— 按「HS256 = 32 字节」切会把
+   签名切坏 ⇒ 上游回 2155（症状与「token 无效」同形，极难归因）。
+2. **必须按字节提取，不能用文本正则** —— leveldb/IndexedDB 块头夹着不可打印字节，
+   `[^\\x20-\\x7e]` 会把它们吃掉 ⇒ token 变短、签名不对。
+3. **magicrew 的成功码是 1000 不是 0** —— 套 `protocol.mjs` 的 `unwrapEnvelope`
+   （判据 `code !== 0` 即失败）会把成功当失败，症状是「平台接口拒绝：ok」、
+   余额恒 null。⇒ magicrew 专用信封 `unwrapMagicrewEnvelope`。
+
+**实测**：账号 13730452907 同号的 magicrew（组织 iauc4g6l55eb）→ 余额 **895**
+（限时 395 分 11 批，逐批带到期日 + 永久 500）、签到 claimed（国内 +200/天）。
+
+**脚本**：`node refresh-magicrew.mjs`（自动读 IndexedDB → 写 `MAGICREW_ACCOUNT_*`）。

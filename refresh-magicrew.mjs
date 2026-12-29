@@ -43,8 +43,30 @@ const ROOT_SCAN_DIRS = [
   '/data/user/0/com.quark.browser/app_webview/Default/Local Storage/leveldb',
   '/data/user/0/com.UCMobile/app_webview/Default/Local Storage/leveldb',
 ]
+
+/**
+ * ⚠️ **组织码与真正的 access_token 在 IndexedDB，不在 localStorage**（实测 2026-12-29）。
+ *
+ * localStorage 里的 `auth_token` 是一把**上游不认**的 JWT（业务 API 回 2155 用户不存在）；
+ * 真正能用的那份存在 IndexedDB（`https_www.letsmagic.cn_0.indexeddb.leveldb`）：
+ *   `"access_token"` → JWT（**签名是 base64 文本，64 字符**，不是原始二进制）
+ *   `"magic_organization_code"` → `iauc4g6l55eb` 形态（不是 `org-` 前缀）
+ *
+ * ⇒ 缺 organization-code 头 ⇒ 上游回 `code 2182 用户所在组织不存在`。
+ */
+const IDB_SCAN_DIRS = [
+  '/data/user/0/mark.via/app_webview/Default/IndexedDB/https_www.letsmagic.cn_0.indexeddb.leveldb',
+  '/data/user/0/mark.via/app_webview/Default/IndexedDB/https_www.magicrew.ai_0.indexeddb.leveldb',
+  '/data/user/0/com.tencent.mm/app_webview_com_tencent_mm/Default/IndexedDB/https_www.letsmagic.cn_0.indexeddb.leveldb',
+  '/data/user/0/com.android.chrome/app_chrome/Default/IndexedDB/https_www.letsmagic.cn_0.indexeddb.leveldb',
+]
 // ⚠️ staging 必须落在 proot 与 Android 都能读写的目录（/tmp 是 Android 侧的，
 //    proot 读不到 → 恒 0 文件）。同 live-cookies.mjs 的纪律：DSH_GO_ROOT → /sdcard。
+const IDB_STAGING = (() => {
+  const root = String(process.env.DSH_GO_ROOT ?? '').trim()
+  const base = root.startsWith('/') ? root.replace(/\/+$/, '') : ''
+  return `${base || '/sdcard'}/.dsh-magicrew-idb`
+})()
 const STAGING = (() => {
   const root = String(process.env.DSH_GO_ROOT ?? '').trim()
   const base = root.startsWith('/') ? root.replace(/\/+$/, '') : ''
@@ -72,6 +94,65 @@ function pullLeveldbDirs() {
   const out = String(run.stdout ?? '')
   const count = Number(/count=(\d+)/.exec(out)?.[1] ?? 0)
   return { staging: STAGING, count, stderr: String(run.stderr ?? '') }
+}
+
+/**
+ * 拷贝 IndexedDB 目录（组织码 + 真 access_token 在里面）。
+ *
+ * ⚠️ 与 leveldb 不同：IndexedDB 的目录里文件名是 000003.log 等，
+ *    且**同名文件在 leveldb 与 IndexedDB 里会互相覆盖** ⇒ 必须分目录存。
+ */
+function pullIndexedDbDirs() {
+  const script = [
+    `rm -rf ${IDB_STAGING}`,
+    `mkdir -p ${IDB_STAGING}`,
+    'n=0',
+    ...IDB_SCAN_DIRS.map((d) => `find "${d}" -maxdepth 1 -type f -name '*.log' >> ${IDB_STAGING}/index.raw 2>/dev/null`),
+    `while IFS= read -r f; do n=$((n+1)); cp "$f" ${IDB_STAGING}/$n.bin && echo "$n|$f" >> ${IDB_STAGING}/index.txt; done < ${IDB_STAGING}/index.raw`,
+    `rm -f ${IDB_STAGING}/index.raw`,
+    `chmod -R 666 ${IDB_STAGING} 2>/dev/null`,
+    `echo "count=$n"`,
+  ].join('\n')
+  const run = spawnSync('dsh-root', [script], { encoding: 'utf8', timeout: 30000 })
+  const out = String(run.stdout ?? '')
+  return { count: Number(/count=(\d+)/.exec(out)?.[1] ?? 0) }
+}
+
+/**
+ * 从 IndexedDB 字节流里提取 (access_token, organization_code)。
+ *
+ * ⚠️ **必须按字节取，不能用文本正则**（实测踩坑）：
+ *   - JWT 的签名是 **base64 文本**（64 字符），不是原始二进制 ——
+ *     按 32 字节切会把签名切坏 ⇒ 上游回 2155；
+ *   - leveldb/IndexedDB 块头里夹着不可打印字节，正则 `[^\x20-\x7e]` 会
+ *     把它们吃掉 ⇒ token 变短、签名不对。
+ *
+ * 判据：定位 `access_token` → 往后 40 字节内找 `eyJ` → 按 '.' 切三段 →
+ *   签名段取「连续 base64url 字符直到非 base64 字符」。
+ */
+function extractIdbCredential(buf) {
+  const t = buf.toString('latin1')
+  const i = t.indexOf('access_token')
+  if (i < 0) return null
+  const j = t.indexOf('eyJ', i)
+  if (j < 0 || j - i > 60) return null
+  const rest = buf.subarray(j)
+  const d1 = rest.indexOf(0x2e)
+  const d2 = rest.indexOf(0x2e, d1 + 1)
+  if (d1 < 0 || d2 < 0) return null
+  let k = d2 + 1
+  while (k < rest.length && /[A-Za-z0-9_-]/.test(String.fromCharCode(rest[k]))) k++
+  const sig = rest.subarray(d2 + 1, k).toString('latin1')
+  if (sig.length < 16) return null
+  const token = `${rest.subarray(0, d1).toString('latin1')}.${rest.subarray(d1 + 1, d2).toString('latin1')}.${sig}`
+  // 组织码：access_token 附近的 magic_organization_code
+  const near = t.slice(Math.max(0, i - 3000), i + 3000)
+  const org = /magic_organization_code"?\s*"?([a-zA-Z0-9_-]{4,})/.exec(near)?.[1] ?? ''
+  // 自校验：payload 必须能解出 JSON
+  let payload = null
+  try { payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString('utf8')) } catch { return null }
+  if (payload === null || typeof payload !== 'object') return null
+  return { token, org, payload }
 }
 
 // ── leveldb 解析（逐字取自上游 magicrew-local-browser.js）────────────────────
@@ -326,8 +407,45 @@ async function main() {
   try { rmSync(pulled.staging, { recursive: true, force: true }) } catch { /* 清理失败不影响 */ }
 
   // 主路径：全库扫 JWT（实测 Via 的记录在 origin 窗口之外，只能全扫）
+  /**
+   * ⚠️ **优先走 IndexedDB**（实测唯一能用的凭据在那儿）：
+   *   IndexedDB 的 `access_token` + `magic_organization_code` 是一对，
+   *   缺组织码 ⇒ 上游回 2182「用户所在组织不存在」；
+   *   localStorage 的 `auth_token` 上游不认（回 2155 用户不存在）。
+   */
+  const idbPulled = pullIndexedDbDirs()
+  let idbCred = null
+  for (let i = 1; i <= idbPulled.count; i++) {
+    const p = join(IDB_STAGING, `${i}.bin`)
+    if (!existsSync(p)) continue
+    try {
+      const hit = extractIdbCredential(readFileSync(p))
+      if (hit !== null) { idbCred = hit; break }
+    } catch { /* 单文件失败不影响 */ }
+  }
+  try { rmSync(IDB_STAGING, { recursive: true, force: true }) } catch { /* 清理失败不影响 */ }
+  if (idbCred !== null) {
+    console.log(`[2] IndexedDB 命中凭据：token ${idbCred.token.length} 字符，org=${idbCred.org || '(无)'}`)
+    const org = idbCred.org === '' ? undefined : { organization_code: idbCred.org }
+    const uid = String(idbCred.payload?.jti ?? idbCred.payload?.iss ?? '')
+    const keyPart = (uid !== '' ? uid : idbCred.token).replace(/[^A-Za-z0-9]/g, '').slice(-8).toUpperCase() || 'NEWACC'
+    const refName = `${REF_PREFIX}${keyPart}`
+    const ok = upsertCredential(refName, {
+      jwt: idbCred.token,
+      ...org,
+      nickname: `magicrew-${keyPart.toLowerCase()}`,
+    })
+    console.log(ok
+      ? `    → ${upsertCredential ? '已写入' : ''} ${refName}（重启引擎后面板认领）`
+      : '    → 写凭据失败')
+    if (!ok) process.exit(1)
+    console.log('\n[3] 完成：1 个账号')
+    return
+  }
+  console.log('    IndexedDB 里没找到可用凭据，回退 localdb 解析')
+
   const jwts = extractJwts(text)
-  console.log(`[2] 解析到 ${jwts.length} 个 JWT（全库）`)
+  console.log(`[2] 解析到 ${jwts.length} 个 JWT（localStorage 全库）`)
   // ⚠️ 必须按**站点**过滤：同一浏览器里别的站也有 JWT（实测 14 个里大部分是别站）。
   //    判据：JWT 附近（前后 2000 字节）出现本站 origin，或 payload 的 iss/email
   //    指向本站。取不到站点证据的**丢弃**（宁可少一个号，别写错渠道的凭据）。
