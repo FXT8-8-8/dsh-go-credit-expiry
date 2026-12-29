@@ -921,3 +921,18 @@ autoclaw 与 lingxi 都在 50 行以内，**全部渠道可见**。
 
 **实测**（test host）：loomy → `Loomy 风与光 12-30 · 3968分`；trae → `TRAE 12-30 · 1499分`；
 autoclaw → `AutoClaw 01-05 · 9899分`；lingxi → `WPS 灵犀 01-26 · 252分`；无模型/其它会话 → 默认 `Loomy (讯飞) 12-30 · 1.4万分`。
+
+---
+
+## 0.7.x · 长条：无 30 天数据时显示该渠道实际积分、无到期日不写日期（2026-12-29）
+
+**改前**：当前模型渠道 30 天内没有到期额度（如 buddy / raccoon / monkeycode / qwenwork 等长期额度）→ 回退默认（最早到期的第一个渠道）。
+
+**改后**（用户要求）：
+- 该渠道 30 天内没有到期 → 用**该渠道全部实际积分**（含长期 expiresAt=0 / 超 30 天）而不是别人家；
+- **没有到期时间（expiresAt=0）就不写日期** —— 不再显示「无到期日 / no-expiry」：
+  `CodeBuddy · 410分`、`Raccoon · 5017分`、`MonkeyCode 风与光 · 9568分`；
+- 渠道连一分都没有（无正数 grants）→ 仍回退默认（最早到期那笔）。
+
+**实测**（test host）：loomy → `Loomy 风与光 12-30 · 3968分`；buddy → `CodeBuddy · 410分`；
+raccoon → `Raccoon · 5017分`；qwenwork → `千问办公 · 5分`；monkeycode → `MonkeyCode 风与光 · 9568分`。
