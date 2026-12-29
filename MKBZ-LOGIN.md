@@ -1,8 +1,7 @@
 # autoclaw / monkeycode 凭据获取
 
-> ⚠️ 只覆盖**国内站**。国际版（monkeycodeintl / magicrewintl / autoclawintl）
-> 实测必须挂代理才能连通（`monkeycode-ai.net` 直连 ConnectTimeout），
-> 已整站摘除（2026-12-29）。
+> ⚠️ 只覆盖**国内站**。国际版实测必须挂代理才能连通
+> （`monkeycode-ai.net` 直连 ConnectTimeout），已整站摘除（2026-12-29）。
 
 ## monkeycode（国内）—— 全自动
 
