@@ -653,3 +653,19 @@ partial）⇒ **正文被追加进思考块** ⇒ 最终只呈现为思考。
 
 **实测**：修前 accumulator 只有 1 条记录（正文并进思考），
 修后 2 条（`reasoning-chunks#0` + `text-chunks#1`）。
+
+## 0.7.x · 工具定义要兼容两种形态（2026-12-29）
+
+**症状**：autoclaw 带工具调用时上游回 **HTTP 400「API 调用参数有误」**。
+
+**根因**：宿主（引擎/DSH 侧）给的 `options.tools` 是 **OpenAI 形态**
+`{ type: 'function', function: { name, description, parameters } }`，
+而适配器又按**扁平形态** `{ name, description, parameters }` 转了一层 ⇒
+产出 `{"type":"function","function":{}}`（function 全空）⇒ 上游拒。
+
+⇒ `normalizeTool()` 兼容两种：顶层有 `name` ⇒ 扁平；否则取 `tool.function`。
+名字都取不到的工具**直接丢掉**（发空 function 一样被 400）。
+
+**实测**：上游 `finish_reason=tool_calls`、参数解析正确；
+引擎侧 `BlockAssembler` 最终组装出
+`{type:'reasoning'}` + `{type:'tool-call', id, name, arguments}`。
