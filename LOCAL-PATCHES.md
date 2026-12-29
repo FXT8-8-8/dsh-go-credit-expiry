@@ -512,3 +512,20 @@ autoclaw 的兜底链：`user_phone` → `user_name` → **JWT payload 的 `jti`
 7 个模型 = 8 次并发上游请求 ⇒ 上游限流/排队时 App 的模型面板**一直转圈**
 （**不报错、就是不返回**，极难归因）。⇒ 目录缓存 5 分钟 + single-flight，
 实测 8 次 → 1 次。
+
+## 0.7.x · 模型 provider 注册后要广播（2026-12-29）
+
+**两个坑合起来**会让新注册的 provider「要刷两次才出现」：
+
+1. **引擎的 `registerAdapter()` 只在 dispose 时广播** `llm/adapters-updated`
+   （dsh-llm 的 `registerAdapter`：`yield` 之后才 emit）——**注册时不广播**。
+   ⇒ App（`ModelDirectoryResolver` 靠 `llm/adapters-updated` 重拉目录）不知道
+   多了 provider ⇒ 模型选择界面里看不到，手动刷新才出来。
+   ⇒ **注册成功后必须自己广播一次**（bundle 的适配器靠
+   `onCatalogLoaded: () => broadcastCatalogChanged(ctx)` 在目录加载完时广播；
+   本地三家走自己的接线、没有那个回调，所以在注册后主动广播）。
+
+2. **首次检测不该等 15 秒**：`ctx.inject(['llm'], …)` 的回调触发时 llm **一定已就绪**
+   （cordis 把服务挂成 ictx 的属性），那 15 秒等待纯属白等 —— 用户在这期间
+   打开模型选择界面是空的，看着像「加载不出来」。⇒ 首次立即检测，保留 6s 复测兜底
+   （万一引擎侧其它插件还没注册完，复测一次再补注册）。
