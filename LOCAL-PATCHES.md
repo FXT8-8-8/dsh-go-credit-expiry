@@ -529,3 +529,21 @@ autoclaw 的兜底链：`user_phone` → `user_name` → **JWT payload 的 `jti`
    （cordis 把服务挂成 ictx 的属性），那 15 秒等待纯属白等 —— 用户在这期间
    打开模型选择界面是空的，看着像「加载不出来」。⇒ 首次立即检测，保留 6s 复测兜底
    （万一引擎侧其它插件还没注册完，复测一次再补注册）。
+
+## 0.7.x · 插件必须声明 inject 才能在 apply 里拿到 llm（2026-12-29）
+
+**症状**：插件里某几个渠道「不是和其它渠道一起加载出来的」，在模型选择界面
+还得手动刷两次才出现。
+
+**根因**：cordis 只会把**声明过的服务**注入到 apply 的 ctx。
+
+| | 声明 | apply 里的 llm | 结果 |
+|---|---|---|---|
+| channel-pack | `export const inject = ["credentials","commands","llm"]` | 直接可用 | 适配器 apply 时就注册 ⇒ 与其它渠道同时出现 |
+| 本插件（原先） | **无** | `undefined` | 只能 `ctx.inject(['llm'], …)` 二次等待（还要动态 import 模块）⇒ 晚 6 秒 + 要手动刷两次 |
+
+⇒ **同一插件里的渠道也会因为这个差异而不同步加载**（不是「谁先 apply」的问题，
+而是「拿不拿得到 llm 服务」的问题）。
+
+**修法**：加 `export const inject = ['credentials', 'commands', 'llm']`，
+apply 里直接 `ctx.llm` 接线。
