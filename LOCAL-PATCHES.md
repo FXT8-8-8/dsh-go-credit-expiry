@@ -936,3 +936,8 @@ autoclaw → `AutoClaw 01-05 · 9899分`；lingxi → `WPS 灵犀 01-26 · 252�
 
 **实测**（test host）：loomy → `Loomy 风与光 12-30 · 3968分`；buddy → `CodeBuddy · 410分`；
 raccoon → `Raccoon · 5017分`；qwenwork → `千问办公 · 5分`；monkeycode → `MonkeyCode 风与光 · 9568分`。
+
+**改二（2026-12-29）**：0 分渠道不回退 —— 该渠道 30 天内没正数到期、但本身有 0 分（codearts / minimax / baizhi 等）
+也照实显示「渠道 · 0分」；`groupGrants(chosen.list)` 不再 filter(amount>0)。只有**不是本插件渠道**的 provider 才回退默认。
+实测：codearts → `CodeArts · 0分`；minimax → `MiniMax Code · 0分`；baizhi → `百智云 · 0分`；
+deepseek-account（非本插件渠道）→ 默认 `Loomy (讯飞) 12-30 · 1.4万分`。
