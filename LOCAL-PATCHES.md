@@ -499,3 +499,16 @@ autoclaw 的兜底链：`user_phone` → `user_name` → **JWT payload 的 `jti`
 **整个 provider 的模型列表作废**。症状极具误导性：适配器注册成功（`autoclaw=ok`）、
 面板余额正常，但 App 的模型选择里就是没有这个渠道 —— 看起来像「没注册」，
 实际是「注册了但目录被判无效」。
+
+**⚠️ 第二个引擎契约：`resolveModel`（= `resolveModelInfo`）**。`normalizeModelInfo`
+逐条校验，缺一即抛 `INVALID_MODEL_INFO`：
+· `resolved.provider === provider`；· `resolved.id === model`（**逐字相等**）；
+· `resolved.name` 非空；· **上下文长度在 `resolved.context.contextWindow`**（顶层
+`contextWindow` 不算数）；· `resolved.defaultMaxTokens` 正安全整数。
+
+**⚠️ 第三个坑：模型目录必须有缓存**。引擎的 `buildModelCatalog` 流程是
+`listModels(provider)` 一次 + `resolveModelInfo(provider, id)` **每个模型一次**
+（后者 `Promise.all` 并发）。适配器若在 `resolveModel` 里每次都拉目录 ⇒
+7 个模型 = 8 次并发上游请求 ⇒ 上游限流/排队时 App 的模型面板**一直转圈**
+（**不报错、就是不返回**，极难归因）。⇒ 目录缓存 5 分钟 + single-flight，
+实测 8 次 → 1 次。
