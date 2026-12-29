@@ -493,3 +493,9 @@ autoclaw 的兜底链：`user_phone` → `user_name` → **JWT payload 的 `jti`
 **实测**：模型目录 7 个（`zai_auto` / `zai_auto-fast` / `zai_glm-5.4` / `zaicoding_glm-5.3`
 / `zai_glm-5.3-flash` / `zai_glm-5.3-flashx` / `zai_glm-5.3-flashx-legal`，部分支持图片），
 `zai_auto` 真模型响应正常。
+
+**⚠️ 一个容易踩的引擎契约**：`llm.listModels(provider)` 返回的每条模型元数据
+**必须带 `provider` 字段且等于该 provider**，否则引擎抛 `INVALID_CATALOG`，
+**整个 provider 的模型列表作废**。症状极具误导性：适配器注册成功（`autoclaw=ok`）、
+面板余额正常，但 App 的模型选择里就是没有这个渠道 —— 看起来像「没注册」，
+实际是「注册了但目录被判无效」。
