@@ -804,3 +804,32 @@ partial）⇒ **正文被追加进思考块** ⇒ 最终只呈现为思考。
     再用 `BlockAssembler.assembled()` 看**最终组装出的块**（验 index 分配）——
     「有 chunk」不等于「组装出独立的正文块」。
 17. 真打一次上游（带工具），看 `finish_reason` 与工具参数。
+
+---
+
+## 0.7.x · autoclaw 余额逐批次到期分档（2026-12-29）
+
+**问题**：面板有「到期分档」展示（trae 那 33 笔就是），但 autoclaw 只返回聚合余额
+（`total_balance` + 四个桶）——钱包接口**不告诉哪批快过期**。而 autoclaw 的积分是
+「新用户 7 天连续发放 + 批次统一到期」，临期信息是这个渠道的核心。
+
+**数据源**：`GET /agent-assetmgr/api/v1/ledgers_std?asset_type=point&wallet_type=all&page_size=100&flow_direction=all`
+（有界翻页，5 页 / 15s 预算；`flow_direction=all` 才能同时取回 debit / expire）。
+
+**净额口径**（`parseAutoclawLedgerBatches`）：
+- credit（发放，正）· debit（消耗，负）· expire（过期，负）**三种都参与**——
+  只累加发放是错的（消耗后批次和 ≠ 钱包总额，守恒恒不成立 ⇒ 分档永不出现）；
+- 实测 debit / expire 条目**同样带 `wallet_expires_at`** ⇒ 消耗能精确归入批次；
+- 负 credit 丢弃（冲正/退款）；净额 ≤ 0 或已过期的批次丢弃；无到期日的进永久桶；
+- **批次名只取 credit 的描述**（debit/expire 的描述是用途，拿来当名字会显示
+  「Auto 模型消耗积分 9904 分」）；并裁掉描述尾部的金额后缀（「… +10000」）。
+
+**接线**：`fetchCredit` 的 autoclaw 分支 → 拉流水 → 解析批次 →
+**守恒校验**（批次净额合计与钱包 amount 误差 < 0.01 才用拆笔，否则退回整笔）→
+返回 `packs: [{amount, expiresAt, note}]`，采集器逐笔记账、面板按到期分档。
+
+**实测**：钱包 9904（奖励积分桶）· 流水 27 条（1 credit + 26 debit）·
+批次 1 个「新用户积分发放（第 1/7 天）」9904 分 @ 2027-01-05 14:26:28 · **守恒 ✓**。
+
+**顺带**：钱包桶按**数组**解析（`public_wallet_type` / `display_name` / `balance`），
+不是对象——原按 `raw.wallets[key]` 取永远取不到（这轮一并修）。
