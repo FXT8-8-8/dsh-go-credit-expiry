@@ -941,3 +941,21 @@ raccoon → `Raccoon · 5017分`；qwenwork → `千问办公 · 5分`；monkeyc
 也照实显示「渠道 · 0分」；`groupGrants(chosen.list)` 不再 filter(amount>0)。只有**不是本插件渠道**的 provider 才回退默认。
 实测：codearts → `CodeArts · 0分`；minimax → `MiniMax Code · 0分`；baizhi → `百智云 · 0分`；
 deepseek-account（非本插件渠道）→ 默认 `Loomy (讯飞) 12-30 · 1.4万分`。
+
+---
+
+## 0.7.x · 长条「最后一条通知」缓存（2026-12-29）
+
+**问题**：重启后长条重挂载时，当前会话的模型选择（`agents.get(sessionId).model.current()`）还没就绪 →
+算出来是默认渠道，用户看到的是默认通知而不是他选中的渠道。
+
+**改法**（用户要求「读最后一条长条通知的缓存，加载完再后台加载」）：
+- 每次算出长条文案就写 `~/.dsh/channel-hub/strip-last.json`（`{text,tone,at}`）；
+- strip 挂载时**先 emit 缓存**（回放最后一条），再 `void push()` 后台计算最新；
+- 算的时候如果 `sel === null`（模型选择还没就绪）→ **有缓存就保留缓存**（不用默认文案冲掉）；
+  没缓存才走默认/加载占位（老行为）；
+- 挂载后补 3 次快重试（2s / 6s / 15s），之后靠 30s tick + `model/selection` 事件；
+- `sel !== null` 算出新文案 → emit + 写回缓存。
+
+**实测**（临时 DSH_HOME + test host）：无 agents 时有缓存 → 回放 `Loomy 风与光 12-30 · 3968分`（不回默认）；
+有 agents(provider=trae) → 后台算出 `TRAE (字节) 12-30 · 4699分` 并写回缓存。
