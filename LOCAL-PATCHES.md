@@ -347,3 +347,25 @@ const codeartsSlotGate = createCodeArtsSlotGate(...);  // 模块级 ⇒ 全局�
 
 **如实登记的限制**：`lastSentAt`/`tail` 进程内有效，多实例时用户配置的间隔实际减半
 （本机单引擎实例，无影响）。
+
+## 0.7.x · 五个新渠道（2026-12-29，全部直连不挂代理）
+
+| 渠道 | 签到 | 余额 | 认证 |
+|---|---|---|---|
+| monkeycodeintl | PoW 三步（复用国内实现） | 钱包+每日额度 | 网页 cookie |
+| magicrew | login-gift（国内+200/国际+50，幂等） | 限时批次+永久残差 | 网页 JWT |
+| magicrewintl | 同款（+50/天） | 同款 | JWT + organization-code |
+| autoclaw | POST user-info（md5 签名） | 钱包五桶 | access_token |
+| autoclawintl | 同款（零复制复用） | 同款 | 同款（国际 host） |
+
+实现：`lib/mkbz/magicrew.mjs`（新建）、`lib/mkbz/autoclaw.mjs`（新建）、
+`monkeycode.mjs` 加 `MONKEYCODE_INTL`；接线在 `local-mkbz.mjs`（PRODUCTS /
+identityOfRef 七前缀 / 三处分派 / builtinModels / 迁移清单）与
+`channels.mjs`（五卡片，checkin:true）。
+
+关键纪律（取自上游真机取证）：
+- magicrew UA 必须 `Chrome/141.0.7390.55`（国际站 WAF 黑名单实测全零 build 在名单上）；
+- login-gift 请求体存在且为空串（删 body = 协议回归）；
+- magicrewintl 缺 organization-code 本地拦下（业务 API 回 2182）；
+- autoclaw 签名 = md5(appId&ts&appKey)，device_id 绝不回落常量（风控同设备识别）；
+- autoclaw display:false 的零余额池不进包（防红色「每日 0」）。
