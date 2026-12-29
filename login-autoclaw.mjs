@@ -122,19 +122,21 @@ function userIdOf(accessToken) {
 async function main() {
   console.log(`[1] 向 ${phone} 发验证码（device_id=${deviceId.slice(0, 8)}…）`)
   const sent = await sendCode()
-  if (!sent) {
-    console.log('    发码失败，先别等了 —— 检查手机号或上游状态')
-    process.exit(1)
-  }
   if (sendOnly) {
-    console.log('    已发码（--send-only），收到后带码再跑一次')
+    console.log(sent
+      ? '    已发码（--send-only），收到后带码再跑一次'
+      : '    发码被限频（上游 630101），但登录端点不依赖本次发码 —— 带已有验证码直接跑即可')
     process.exit(0)
   }
   if (code === '') {
-    console.log('    请把收到的验证码作为第二个参数再跑一次：')
+    if (!sent) console.log('    发码被限频（上游 630101），先等几分钟再试')
+    else console.log('    请把收到的验证码作为第二个参数再跑一次：')
     console.log(`      node login-autoclaw.mjs ${phone} <验证码>`)
     process.exit(0)
   }
+  // ⚠️ 发码失败**不阻断登录**：验证码已由用户收到时，登录端点照样能过
+  //   （device_id 变了不影响验证码校验 —— 上游按手机号+验证码判）。
+  if (!sent) console.log('    （本次发码被限频，继续用已收到的验证码登录）')
   console.log(`[2] 用验证码 ${code} 登录…`)
   const r = await loginWithCode(Number(code))
   if (!r.ok) {

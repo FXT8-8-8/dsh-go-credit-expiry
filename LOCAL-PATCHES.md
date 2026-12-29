@@ -403,3 +403,22 @@ identityOfRef 七前缀 / 三处分派 / builtinModels / 迁移清单）与
 **验证**：真码行为测试 8/8（四家国内站齐全 / 三个国际版前缀一律不认 /
 国内站前缀不被误吞 / 国际版渠道判为未知不误处理 / 国内站 autoclaw 与 magicrew
 余额解析仍正常）；检查器全绿；llm-bundle 模块加载正常（10 导出）。
+
+## 0.7.x · autoclaw 真实账号全链路（2026-12-29）
+
+**登录**：`node login-autoclaw.mjs <手机号> [--send-only | <验证码>]`
+纯 HTTP 短信验证码（`/userapi/v1/agent-send-code` → `/userapi/v1/agent-login`），
+不经浏览器、不经桌面端 ⇒ 手机上直接跑完。
+
+**三个必须记住的坑（都是实测踩出来的）**：
+
+1. **refresh 响应的 access_token 带 `Bearer ` 前缀** —— 不剥掉，下游再拼一次就成
+   `Bearer Bearer eyJ...` ⇒ 上游回 410000「用户未登录」（伪装成「没登录」，极易误判）。
+2. **两个端点读不同的头**：钱包（`/agent-assetmgr/api/v2/wallets`）只认 `Authorization`；
+   签到（`/userapi/v1/user-info`）只认 `X-Authorization` ⇒ 头都要带（上游同款）。
+3. **签到前必须先 refresh** —— 服务端在「签发 token」时记下登录，由**紧随其后**的
+   `user-info` 触发每日额度发放；顺序颠倒 ⇒ 白发一次签到，额度落空。
+
+另：`/userapi/v1/user-info` 是 **POST** 端点，签到状态查询也得 POST（用 GET 恒拿不到状态）。
+
+**实测**：账号 13730452907（user_id 974778）→ 签到 claimed、余额 10000（奖励积分桶）。
