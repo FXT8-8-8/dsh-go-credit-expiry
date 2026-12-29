@@ -3,7 +3,9 @@
  *
  * 用法：
  *   node refresh-magicrew.mjs            国内站（超级麦吉，letsmagic.cn）
- *   node refresh-magicrew.mjs intl      国际站（MagiCrew，magicrew.ai）
+ *
+ * 只处理国内站（超级麦吉 letsmagic.cn）—— 国际站（MagiCrew magicrew.ai）实测
+ * 必须挂代理才能连通，已整站摘除（2026-12-29 用户要求）。
  *
  * 链路：面板「添加账号」→ 微信打开登录页 → 用户登录 →
  *   root 拷贝微信 webview 的 leveldb → 解析 `authorization`(JWT) +
@@ -19,10 +21,9 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, copyFi
 import { join } from 'node:path'
 
 const CREDS_PATH = '/root/.dsh/.credentials.yaml'
-const SITE = process.argv[2] === 'intl' ? 'intl' : 'cn'
-const SITE_LABEL = SITE === 'intl' ? 'MagiCrew（国际）' : '超级麦吉（国内）'
-const REF_PREFIX = SITE === 'intl' ? 'MAGICREWINTL_ACCOUNT_' : 'MAGICREW_ACCOUNT_'
-const HOSTS = SITE === 'intl' ? ['magicrew.ai', 'www.magicrew.ai'] : ['letsmagic.cn', 'www.letsmagic.cn']
+const SITE_LABEL = '超级麦吉'
+const REF_PREFIX = 'MAGICREW_ACCOUNT_'
+const HOSTS = ['letsmagic.cn', 'www.letsmagic.cn']
 
 // 浏览器容器：微信内置浏览器 + Via（用户实际登录用的那个）。
 // ⚠️ 必须包含 Via：实测 magicrew 的 localStorage 在 mark.via 里（微信里没有）。

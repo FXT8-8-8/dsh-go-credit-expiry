@@ -369,3 +369,37 @@ identityOfRef 七前缀 / 三处分派 / builtinModels / 迁移清单）与
 - magicrewintl 缺 organization-code 本地拦下（业务 API 回 2182）；
 - autoclaw 签名 = md5(appId&ts&appKey)，device_id 绝不回落常量（风控同设备识别）；
 - autoclaw display:false 的零余额池不进包（防红色「每日 0」）。
+
+## 0.7.x · 摘除三个国际版（2026-12-29，用户要求）
+
+**摘除**：`monkeycodeintl` / `magicrewintl` / `autoclawintl`。
+
+**理由（实测，非推测）**：
+- `monkeycode-ai.net` 国内直连 `ConnectTimeout`（Cloudflare 104.21.75.56）；
+- `magic-service.magicrew.ai` 同理；
+- 用户明确不挂 VPN ⇒ 国际版无使用价值。
+
+⚠️ **口径纠正**：此前「国际版不用挂 VPN」是错的 —— 那只看了上游代码里
+「这些 provider 没有代理字段」，没实测连通性。实测（挂 VPN 后逐个打）：
+不挂 VPN 时 `monkeycode-ai.net` 连接超时；挂上才 401/405（到达了）。
+
+**改动**：
+- `lib/local-mkbz.mjs`：PRODUCTS 只剩四家国内站；identityOfRef 只认四个前缀
+  （`MONKEYCODE|MAGICREW|AUTOCLAW|BAIZHI`）；fetchCredit / checkinStatus / claim
+  三处分派收窄；builtinModels 收窄；迁移清单收窄；
+- `lib/core/channels.mjs`：删三张国际版卡片（card 号重排为 16/17）；
+- `lib/mkbz/monkeycode.mjs` / `magicrew.mjs` / `autoclaw.mjs`：删国际站常量
+  （`MONKEYCODE_INTL` / `MAGICREW_INTL` / `AUTOCLAW_INTL`）与两站相关注释；
+  magicrew 的 `needsOrg` 判定随之删除（只有国际站强制组织码）；
+- `lib/local-mkbz-llm.mjs`：删 monkeycodeintl 的推理注册；
+- `lib/index.js`：MKBZ_LOGIN_URL 删三站登录页；
+- `lib/mkbz/llm-bundle.mjs`：上游 vendor 产物里的三个 intl 注册表条目一并删
+  （它们是死数据——magicrew/autoclaw 的 register 函数根本没导出，不会被调用）；
+- `refresh-monkeycode.mjs` / `refresh-magicrew.mjs`：删 intl 分支；
+- 凭据：删 `MAGICREWINTL_ACCOUNT_653` / `MONKEYCODEINTL_ACCOUNT_4BEC434C`。
+
+**保留**：`qwenwork-intl`（千问办公国际版）—— 它国内直连可用，不在摘除范围。
+
+**验证**：真码行为测试 8/8（四家国内站齐全 / 三个国际版前缀一律不认 /
+国内站前缀不被误吞 / 国际版渠道判为未知不误处理 / 国内站 autoclaw 与 magicrew
+余额解析仍正常）；检查器全绿；llm-bundle 模块加载正常（10 导出）。

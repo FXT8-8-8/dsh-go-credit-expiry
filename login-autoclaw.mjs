@@ -14,8 +14,6 @@
  * 两步都只要 appId/appKey 签名（md5(`${appId}&${ts}&${appKey}`）+ X-Auth-* 三头），
  * 不依赖浏览器、不依赖桌面端 ⇒ 手机上用本脚本即可完成登录。
  *
- * 国际站（autoclawintl）是 Z.ai OAuth（浏览器授权），不走这条路。
- *
  * ## 产物
  *
  * 凭据写进 `/root/.dsh/.credentials.yaml`：
