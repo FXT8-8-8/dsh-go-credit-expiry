@@ -447,3 +447,25 @@ identityOfRef 七前缀 / 三处分派 / builtinModels / 迁移清单）与
 （限时 395 分 11 批，逐批带到期日 + 永久 500）、签到 claimed（国内 +200/天）。
 
 **脚本**：`node refresh-magicrew.mjs`（自动读 IndexedDB → 写 `MAGICREW_ACCOUNT_*`）。
+
+## 0.7.x · 真实昵称（2026-12-29）
+
+**问题**：面板显示的是 `magicrew-25022700` / `autoclaw-974778` —— 那是登录/抓取脚本
+早期用 key 拼出来的**占位名**，用户看到的就是乱码。
+
+**真名来源**：
+
+| 渠道 | 来源 | 实测 |
+|---|---|---|
+| magicrew | `GET /api/v1/contact/accounts/me/users` 的 `nickname` | 「风与光」 |
+| autoclaw | 无独立资料端点（`/userapi/v1/user-profile` 等一律 404）⇒ 上游展示口径：脱敏手机号 | `137****2907` |
+
+autoclaw 的兜底链：`user_phone` → `user_name` → **JWT payload 的 `jti`（就是手机号）**
+→ `用户<user_id>`。
+
+**回填机制**：采集时若昵称为空或匹配占位前缀 `^(magicrew|autoclaw)-` ⇒ 去上游取真名
+并**只改写该字段**（解 JSON → 改 → 回写），不整份 `yaml.dump` —— 那份文件由凭据
+插件管，整份重写会冲掉它的其它改动。
+
+**顺带修**：autoclaw 登录响应的 token 带 `Bearer ` 前缀，写凭据时没剥 ⇒ 下游拼成
+`Bearer Bearer eyJ...` ⇒ 上游回 410000「用户未登录」。

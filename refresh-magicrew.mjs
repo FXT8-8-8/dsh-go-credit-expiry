@@ -345,6 +345,36 @@ function credsNear(text, hostname, window = 2000) {
 }
 
 // ── 凭据写回 ─────────────────────────────────────────────────────────────────
+/** 取账号真名（上游资料端点 /api/v1/contact/accounts/me/users）。 */
+async function fetchRealNickname(token, organizationCode) {
+  try {
+    const headers = {
+      accept: 'application/json',
+      'content-type': 'application/json',
+      'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.7390.55 Safari/537.36',
+      origin: 'https://www.letsmagic.cn',
+      referer: 'https://www.letsmagic.cn/',
+      authorization: `Bearer ${token}`,
+    }
+    if (organizationCode !== '') headers['organization-code'] = organizationCode
+    const r = await fetch('https://i-magic-service.letsmagic.cn/api/v1/contact/accounts/me/users', {
+      headers,
+      signal: AbortSignal.timeout(20000),
+    })
+    const body = await r.json().catch(() => null)
+    if (body?.code !== 1000) return ''
+    for (const item of (Array.isArray(body?.data?.items) ? body.data.items : [])) {
+      const n = String(item?.nickname ?? '').trim()
+      if (n !== '') return n
+      const rn = String(item?.real_name ?? '').trim()
+      if (rn !== '') return rn
+    }
+    return ''
+  } catch {
+    return ''
+  }
+}
+
 function upsertCredential(refName, cred) {
   const py = `
 import yaml, json, sys
@@ -430,11 +460,15 @@ async function main() {
     const uid = String(idbCred.payload?.jti ?? idbCred.payload?.iss ?? '')
     const keyPart = (uid !== '' ? uid : idbCred.token).replace(/[^A-Za-z0-9]/g, '').slice(-8).toUpperCase() || 'NEWACC'
     const refName = `${REF_PREFIX}${keyPart}`
+    // ⚠️ **必须写真名**（上游资料端点的 nickname）—— 自己拼 `magicrew-<key>` 是乱码，
+    //    面板显示的是它。取不到就留空（面板会回落账号 id），不要编。
+    const nickname = await fetchRealNickname(idbCred.token, org?.organization_code ?? '')
     const ok = upsertCredential(refName, {
       jwt: idbCred.token,
       ...org,
-      nickname: `magicrew-${keyPart.toLowerCase()}`,
+      nickname,
     })
+    console.log(`    真名：${nickname !== '' ? nickname : '(取不到，面板将显示账号 id)'}`)
     console.log(ok
       ? `    → ${upsertCredential ? '已写入' : ''} ${refName}（重启引擎后面板认领）`
       : '    → 写凭据失败')

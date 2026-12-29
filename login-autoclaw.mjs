@@ -110,6 +110,12 @@ print('OK')
   return String(r.stdout ?? '').trim() === 'OK'
 }
 
+/** 脱敏手机号：11 位显示成 `前3位****后4位`（上游 autoclawDisplayNickname 同款）。 */
+function maskPhone(phone) {
+  const p = String(phone ?? '').trim()
+  return /^1[3-9]\d{9}$/.test(p) ? `${p.slice(0, 3)}****${p.slice(7)}` : p
+}
+
 /** 从 access_token 的 JWT 里取 user_id（上游 login 响应里没有这个字段）。 */
 function userIdOf(accessToken) {
   try {
@@ -151,11 +157,16 @@ async function main() {
     ? (d.expires_at < 1e12 ? d.expires_at * 1000 : d.expires_at)
     : Date.now() + (typeof d.expires_in === 'number' ? d.expires_in * 1000 : 3600 * 1000)
   const ok = writeCredential(ref, {
-    access_token: d.access_token,
-    ...(d.refresh_token ? { refresh_token: d.refresh_token } : {}),
+    // ⚠️ 上游 login 响应的 token **带 `Bearer ` 前缀**（实测 `Bearer eyJhbGciOi...`）——
+    //    不剥掉的话下游再拼一次就成了 `Bearer Bearer eyJ...` ⇒ 上游回 410000「用户未登录」。
+    access_token: String(d.access_token).replace(/^Bearer\s+/i, '').trim(),
+    ...(d.refresh_token ? { refresh_token: String(d.refresh_token).replace(/^Bearer\s+/i, '').trim() } : {}),
     expires_at: expiresAt,
     device_id: deviceId,
-    nickname: `autoclaw-${uid || keyPart.toLowerCase()}`,
+    // ⚠️ **写真名，不要自己拼** —— 上游展示口径是「脱敏手机号」
+    //    （autoclawDisplayNickname：user_phone → user_name → 手机号脱敏）。
+    //    自己拼 `autoclaw-<key>` 是乱码，面板显示的就是它。
+    nickname: maskPhone(phone) || `用户${uid || keyPart.toLowerCase()}`,
   })
   console.log(ok
     ? `[3] 成功 → 凭据 ${ref}（user_id=${uid || '?'}，token 有效至 ${new Date(expiresAt).toLocaleString('zh-CN')}）\n    重启引擎后面板认领`
