@@ -87,6 +87,22 @@ App（`ModelDirectoryResolver` 靠该事件重拉目录）不知道多了 provid
 ⇒ 目录缓存几分钟 + 并发首次用同一个 promise。
 
 
+## 2026-12-31（补）：灵犀容器接管新号后同步网关内存态
+
+**症状**：微信里新登录一个 WPS 号 → 采集自动接管、账号池已写回、面板看得见、
+余额也算得对；但切号/推理报「WPS 灵犀 没有这个账号：lx_…」，只有重启引擎才认号
+（16:34 实测，用户「已重启」后才通）。
+
+**根因**：网关只在启动时 `manager.init()` → `platform.load()` 读一次磁盘，之后
+一直用内存态；`/model-pool/account/select` 按内存 accounts 校验 id ⇒ 新号永远不认。
+插件写回的是 `~/.dsh/model-pool/lingxi.json`，与网关内存是两份。
+
+**修**：`collectLingxi` 接管块写回后（`added > 0`）调 `syncGatewayLingxiPool()` →
+`callWebRoute('/model-pool/refresh')`（refreshAll 里每个平台先 `platform.load()`
+再 refresh + rebuild）。接管是低频事件，多打一轮上游可接受；网关未就绪只记日志，
+重启兜底。版本 0.7.1 → 0.7.2。
+
+
 ## 2026-12-29（补二）：Raccoon 续期单飞闸门
 
 **先纠正一条误判**：上一轮我列的「① 推理路径缺 401 就地自愈」是错的。当时只读了
